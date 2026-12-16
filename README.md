@@ -2,7 +2,25 @@
 
 A Rust experiment in persistent civilization simulation. How quickly can players observe the consequences of a change in PostgreSQL when thousands of other regions are busy?
 
-**Phase 0 — protocol and latency probe.** The playable world, bots and multi-user tests are [roadmap items](https://github.com/lucaswilliameufrasio/formicarium/milestones). This repository is independent of [Kyber](https://github.com/reylosql/kyber). For five smaller TypeScript examples see [Kyber Toys](https://github.com/lucaswilliameufrasio/kyber-toys).
+The [simulation](crates/simulation/README.md) runs headlessly, independently of the database probe. The [Atlas view](docs/visual-directions.md), playable world, bots and multi-user tests are [roadmap items](https://github.com/lucaswilliameufrasio/formicarium/milestones). This repository is independent of [Kyber](https://github.com/reylosql/kyber). For five smaller TypeScript examples see [Kyber Toys](https://github.com/lucaswilliameufrasio/kyber-toys).
+
+The [Rust live query client](crates/kyber-client/README.md) handles keyed snapshots, ordered edits, digest checks and worker recovery. The original latency probe still uses its own single-row protocol path so those measurements remain comparable.
+
+The [territory generator](crates/territory/README.md) builds connected regions and
+checks adjacent claims and save/load consistency. The [load lab](crates/load-lab/README.md)
+compares three observation strategies. See the [first three runs](benchmarks/single-row-v1/README.md).
+
+## Replay the simulation without PostgreSQL
+
+With mise installed and the repository trusted:
+
+```sh
+mise install
+mise exec -- cargo test --locked -p simulation
+mise exec -- cargo run --locked --release -p simulation --example bench -- 100000
+```
+
+The fixed workload assigns jobs, gathers food and wood, trains workers and replays a serialized log. The 100,000-tick run should report `replay_ok: true`, zero failures and root hash `108963d7beebb102`. Tick throughput excludes replay and is not a database benchmark.
 
 **PostgreSQL 19.0:** 3.803 ms p50, 4.384 ms p95 and 7.063 ms p99 across 300 sequential updates to a single watched row. [Raw samples and environment](benchmarks/pg19/README.md) · [Historical PostgreSQL 18.7 baseline](benchmarks/baseline/README.md)
 

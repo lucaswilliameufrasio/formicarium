@@ -1,3 +1,3 @@
 [workspace]
-members = ["crates/probe"]
+members = ["crates/kyber-client", "crates/load-lab", "crates/probe", "crates/simulation", "crates/territory"]
 resolver = "3"
