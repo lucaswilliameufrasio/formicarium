@@ -4,6 +4,8 @@ A Rust experiment in persistent civilization simulation. How quickly can players
 
 **Phase 0 — protocol and latency probe.** The playable world, bots and multi-user tests are [roadmap items](https://github.com/lucaswilliameufrasio/formicarium/milestones). This repository is independent of [Kyber](https://github.com/reylosql/kyber). For five smaller TypeScript examples see [Kyber Toys](https://github.com/lucaswilliameufrasio/kyber-toys).
 
+**First local result:** 3.777 ms p50, 4.091 ms p95 and 4.372 ms p99 across 300 sequential updates to a single watched row. [Raw samples, environment and interpretation](benchmarks/baseline/README.md).
+
 ## Reproduce the first experiment
 
 Use Docker Compose, a stable Rust toolchain and Python 3. Run from the root with `DATABASE_URL` unset. The lab uses a disposable database on `127.0.0.1:55481`; do not point the probe at an application database.
