@@ -1,6 +1,6 @@
 # What the simulation can rely on
 
-Research snapshot: 2026-12-16, [Kyber v0.1.1](https://github.com/reylosql/kyber/tree/v0.1.1), PostgreSQL 18.7, logical WAL. This is a preview extension. The experiment pins the container by digest.
+Research snapshot: 2026-12-16, [Kyber v0.1.1](https://github.com/reylosql/kyber/tree/v0.1.1). The original baseline used PostgreSQL 18.7 with logical WAL. The current [database build](../db/Dockerfile) pins the PostgreSQL 19.0 Alpine image by digest and the extension source by SHA-256. PostgreSQL 19 can activate logical decoding on demand even when `wal_level` reports `replica`. The runtime starts as `postgres` without `gosu`.
 
 ## Separate history from state
 

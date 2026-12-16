@@ -1,6 +1,6 @@
 # One watched row — 2026-12-16
 
-[Measured revision](https://github.com/lucaswilliameufrasio/formicarium/commit/468f49da1804b84976b5f9408c95a99166b60092) · [Reproduction commands](../../README.md#reproduce-the-first-experiment)
+[Measured revision](https://github.com/lucaswilliameufrasio/formicarium/commit/468f49da1804b84976b5f9408c95a99166b60092) · [PostgreSQL 18 reproduction commands at that revision](https://github.com/lucaswilliameufrasio/formicarium/blob/468f49da1804b84976b5f9408c95a99166b60092/README.md#reproduce-the-first-experiment)
 
 | Raw data | Samples | p50 (µs) | p95 (µs) | p99 (µs) |
 | --- | ---: | ---: | ---: | ---: |
@@ -17,5 +17,5 @@ The timer includes sending the UPDATE, checking RETURNING, requesting the next r
 
 - AMD Ryzen 9 7900, 12 cores / 24 threads, 61 GiB visible RAM, Linux 7.3.4-1-cachyos x86_64. Shared workstation, no CPU isolation.
 - Rust 1.100.0 release build on the host, dependencies in `Cargo.lock`.
-- Rootless Docker, Compose 5.7.1, loopback TCP. PostgreSQL 18.7 with Kyber 0.1.1 and logical WAL, 2 CPU and 1 GiB container limits; image digest in [compose.yaml](../../compose.yaml).
+- Rootless Docker, Compose 5.7.1, loopback TCP. PostgreSQL 18.7 with Kyber 0.1.1 and logical WAL, 2 CPU and 1 GiB container limits; image digest in [the original compose.yaml](https://github.com/lucaswilliameufrasio/formicarium/blob/468f49da1804b84976b5f9408c95a99166b60092/compose.yaml).
 - The database was already running and had served a smoke test. Resource utilization and WAL volume were not sampled in this probe.
