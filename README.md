@@ -4,7 +4,7 @@ A Rust experiment in persistent civilization simulation. How quickly can players
 
 **Phase 0 — protocol and latency probe.** The playable world, bots and multi-user tests are [roadmap items](https://github.com/lucaswilliameufrasio/formicarium/milestones). This repository is independent of [Kyber](https://github.com/reylosql/kyber). For five smaller TypeScript examples see [Kyber Toys](https://github.com/lucaswilliameufrasio/kyber-toys).
 
-**Historical PostgreSQL 18.7 baseline:** 3.777 ms p50, 4.091 ms p95 and 4.372 ms p99 across 300 sequential updates to a single watched row. [Raw samples and original reproduction instructions](benchmarks/baseline/README.md).
+**PostgreSQL 19.0:** 3.803 ms p50, 4.384 ms p95 and 7.063 ms p99 across 300 sequential updates to a single watched row. [Raw samples and environment](benchmarks/pg19/README.md) · [Historical PostgreSQL 18.7 baseline](benchmarks/baseline/README.md)
 
 ## Run the PostgreSQL 19 experiment
 
