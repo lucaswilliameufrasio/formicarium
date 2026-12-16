@@ -1,0 +1,15 @@
+services:
+  db:
+    image: ghcr.io/reylosql/kyber:18@sha256:8f9aedb7e35574429e8fb4cb9bda98a7222ad682ca9b2f15c93bdf12dbd4dba5
+    cpus: 2
+    mem_limit: 1g
+    ports:
+      - "127.0.0.1:55481:5432"
+    environment:
+      POSTGRES_DB: lab
+      POSTGRES_PASSWORD: local-demo
+    healthcheck:
+      test: ["CMD", "psql", "-U", "postgres", "-d", "lab", "-Atc", "SELECT kyber.version()"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
