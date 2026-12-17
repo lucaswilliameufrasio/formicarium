@@ -96,6 +96,12 @@ is absent. The runner records the exact commands used and never restarts or reco
 PostgreSQL. Temporary `sync_lab_%` schemas are cleaned by `sync-lab`; a check after the
 campaign found `0` remaining `sync_lab_%` schemas.
 
+Clean-checkout verification on 2026-12-17 at commit `a9b1a93` (`git_working_tree_dirty=false`,
+output written outside the worktree to `/tmp/opencode/fm-repro`): the same 18 executions
+produced 18 raw JSON files, `sparse` remained `first_unhealthy=null` for all strategies, and
+`slow_reader` again first became unhealthy at `interval_ms=20` for all five strategies
+(`backlog_limit_exceeded(6>4)` for polling and `(7>4)` for the others).
+
 Validation checks used:
 
 ```sh
