@@ -15,7 +15,9 @@ Prometheus metrics and a [reproducible Grafana dashboard](benchmarks/grafana/REA
 the [first three runs](benchmarks/single-row-v1/README.md). The [sync lab](crates/sync-lab/README.md)
 compares five synchronization strategies (polling, LISTEN/NOTIFY, individual Kyber, shared
 Kyber and a non-durable in-memory reference) under identical seeded traces, including sparse,
-hotspot, complex aggregate, slow-reader and reconnect scenarios.
+hotspot, complex aggregate, slow-reader and reconnect scenarios. The [saturation pilot](benchmarks/saturation/README.md)
+publishes the reproducible campaign runner, raw runs, charts, first unhealthy steps and
+limitations for the five strategies.
 
 ## Run the authoritative session server
 

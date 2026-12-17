@@ -1,0 +1,31 @@
+scenario,interval_ms,nominal_offered_hz,strategy,repetitions,latency_p50_ms,latency_p95_ms,latency_p99_ms,errors_total,errors_max,converged_all,correct_all,divergences_total,backlog_max,queue_max,queue_capacity,mailbox_dropped_total,mailbox_dropped_max,coalesced_total,reconnects_total,convergence_ms_max,convergence_ms_p50,healthy,unhealthy_reasons
+sparse,40,25.0,polling,2,7.9670,12.3431,12.3431,0,0,true,true,0,1,1,4,0,0,0,0,651.0606,639.4564,true,
+sparse,40,25.0,listen_notify,2,3.1159,5.7997,5.7997,0,0,true,true,0,1,1,4,0,0,0,0,646.5359,635.6522,true,
+sparse,40,25.0,kyber_individual,2,3.1410,4.6152,4.6152,0,0,true,true,0,1,1,4,0,0,0,0,636.3234,634.8466,true,
+sparse,40,25.0,kyber_shared,2,3.4447,5.3924,5.3924,0,0,true,true,0,1,1,4,0,0,0,0,642.0058,637.6173,true,
+sparse,40,25.0,in_memory_reference,2,2.7652,4.8990,4.8990,0,0,true,true,0,1,1,4,0,0,0,0,637.9219,636.3207,true,
+sparse,20,50.0,polling,2,6.5466,12.0767,12.0767,0,0,true,true,0,1,1,4,0,0,0,0,350.1711,346.6129,true,
+sparse,20,50.0,listen_notify,2,3.4200,5.0254,5.0254,0,0,true,true,0,1,1,4,0,0,0,0,353.0183,343.7111,true,
+sparse,20,50.0,kyber_individual,2,2.8250,144.4074,144.4074,0,0,true,true,0,1,1,4,0,0,0,0,489.5203,353.1666,true,
+sparse,20,50.0,kyber_shared,2,2.9830,4.5775,4.5775,0,0,true,true,0,1,1,4,0,0,0,0,348.8849,341.3226,true,
+sparse,20,50.0,in_memory_reference,2,2.6463,3.8944,3.8944,0,0,true,true,0,1,1,4,0,0,0,0,348.3124,339.6234,true,
+sparse,10,100.0,polling,2,7.4306,13.4247,13.4247,0,0,true,true,0,2,1,4,0,0,0,0,200.7084,198.1376,true,
+sparse,10,100.0,listen_notify,2,3.3295,5.2815,5.2815,0,0,true,true,0,1,1,4,0,0,0,0,198.9955,196.8560,true,
+sparse,10,100.0,kyber_individual,2,2.6704,8.4844,8.4844,0,0,true,true,0,1,1,4,0,0,0,0,218.7995,193.7003,true,
+sparse,10,100.0,kyber_shared,2,2.4902,4.5232,4.5232,0,0,true,true,0,1,1,4,0,0,0,0,197.5456,192.0848,true,
+sparse,10,100.0,in_memory_reference,2,2.6272,3.8821,3.8821,0,0,true,true,0,1,1,4,0,0,0,0,191.5548,188.9555,true,
+slow_reader,40,25.0,polling,2,11.2593,152.4548,156.5148,0,0,true,true,0,4,4,4,126,65,5,0,781.9392,730.6206,true,
+slow_reader,40,25.0,listen_notify,2,3.3992,142.8315,155.3526,0,0,true,true,0,3,2,4,0,0,0,0,784.4458,784.0377,true,
+slow_reader,40,25.0,kyber_individual,2,3.4884,141.9962,151.6795,0,0,true,true,0,3,2,4,0,0,0,0,787.3255,784.3025,true,
+slow_reader,40,25.0,kyber_shared,2,3.4471,136.8987,148.4045,0,0,true,true,0,3,2,4,0,0,0,0,784.1923,781.6887,true,
+slow_reader,40,25.0,in_memory_reference,2,2.9112,145.7333,156.0223,0,0,true,true,0,3,2,4,0,0,0,0,790.2429,787.1662,true,
+slow_reader,20,50.0,polling,2,11.4686,146.5071,150.8346,0,0,true,true,0,6,4,4,76,38,14,0,449.6278,444.5552,false,backlog_limit_exceeded(6>4)
+slow_reader,20,50.0,listen_notify,2,3.9323,216.9789,252.7361,0,0,true,true,0,7,4,4,6,3,6,0,598.5798,594.9554,false,backlog_limit_exceeded(7>4)
+slow_reader,20,50.0,kyber_individual,2,4.1966,214.8124,249.1415,0,0,true,true,0,7,4,4,6,3,6,0,596.0886,594.5478,false,backlog_limit_exceeded(7>4)
+slow_reader,20,50.0,kyber_shared,2,3.6777,214.2919,247.8072,0,0,true,true,0,7,4,4,6,3,6,0,590.6910,589.9821,false,backlog_limit_exceeded(7>4)
+slow_reader,20,50.0,in_memory_reference,2,3.8099,244.4131,278.1358,0,0,true,true,0,7,4,4,6,3,6,0,622.9175,621.1019,false,backlog_limit_exceeded(7>4)
+slow_reader,10,100.0,polling,2,10.4858,148.4618,154.0745,0,0,true,true,0,10,4,4,58,29,17,0,336.2043,330.6725,false,backlog_limit_exceeded(10>4); backlog_limit_exceeded(9>4)
+slow_reader,10,100.0,listen_notify,2,3.5456,230.1961,274.2489,0,0,true,true,0,10,4,4,10,5,10,0,476.5032,469.3894,false,backlog_limit_exceeded(10>4); backlog_limit_exceeded(9>4)
+slow_reader,10,100.0,kyber_individual,2,3.6292,233.2992,275.0107,0,0,true,true,0,10,4,4,8,5,8,0,584.0225,469.9733,false,backlog_limit_exceeded(10>4); backlog_limit_exceeded(7>4)
+slow_reader,10,100.0,kyber_shared,2,3.4251,231.1685,274.8988,0,0,true,true,0,10,4,4,10,5,10,0,468.1783,465.3429,false,backlog_limit_exceeded(10>4)
+slow_reader,10,100.0,in_memory_reference,2,2.8618,211.8163,255.7672,0,0,true,true,0,9,4,4,12,6,12,0,452.8782,449.0646,false,backlog_limit_exceeded(9>4)

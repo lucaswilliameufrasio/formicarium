@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="460" viewBox="0 0 880 460">
+<rect width="100%" height="100%" fill="#ffffff"/>
+<text x="78" y="25" font-family="sans-serif" font-size="16" font-weight="bold" fill="#111">sparse: latency p50 vs load</text>
+<text x="78" y="446" font-family="sans-serif" font-size="11" fill="#555">seed=7, updates=16, warmups=1, reps=2; x is nominal offered load (1000/interval-ms)</text>
+<line x1="78" y1="394.00" x2="635" y2="394.00" stroke="#e6e6e6" stroke-width="1"/>
+<text x="70" y="398.00" text-anchor="end" font-family="sans-serif" font-size="11" fill="#333">0.00</text>
+<line x1="78" y1="324.40" x2="635" y2="324.40" stroke="#e6e6e6" stroke-width="1"/>
+<text x="70" y="328.40" text-anchor="end" font-family="sans-serif" font-size="11" fill="#333">2.00</text>
+<line x1="78" y1="254.80" x2="635" y2="254.80" stroke="#e6e6e6" stroke-width="1"/>
+<text x="70" y="258.80" text-anchor="end" font-family="sans-serif" font-size="11" fill="#333">4.00</text>
+<line x1="78" y1="185.20" x2="635" y2="185.20" stroke="#e6e6e6" stroke-width="1"/>
+<text x="70" y="189.20" text-anchor="end" font-family="sans-serif" font-size="11" fill="#333">6.00</text>
+<line x1="78" y1="115.60" x2="635" y2="115.60" stroke="#e6e6e6" stroke-width="1"/>
+<text x="70" y="119.60" text-anchor="end" font-family="sans-serif" font-size="11" fill="#333">8.00</text>
+<line x1="78" y1="46.00" x2="635" y2="46.00" stroke="#e6e6e6" stroke-width="1"/>
+<text x="70" y="50.00" text-anchor="end" font-family="sans-serif" font-size="11" fill="#333">10.0</text>
+<line x1="78.00" y1="46" x2="78.00" y2="394" stroke="#f0f0f0" stroke-width="1"/>
+<text x="78.00" y="414" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#333">25.0</text>
+<line x1="189.40" y1="46" x2="189.40" y2="394" stroke="#f0f0f0" stroke-width="1"/>
+<text x="189.40" y="414" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#333">40.0</text>
+<line x1="300.80" y1="46" x2="300.80" y2="394" stroke="#f0f0f0" stroke-width="1"/>
+<text x="300.80" y="414" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#333">55.0</text>
+<line x1="412.20" y1="46" x2="412.20" y2="394" stroke="#f0f0f0" stroke-width="1"/>
+<text x="412.20" y="414" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#333">70.0</text>
+<line x1="523.60" y1="46" x2="523.60" y2="394" stroke="#f0f0f0" stroke-width="1"/>
+<text x="523.60" y="414" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#333">85.0</text>
+<line x1="635.00" y1="46" x2="635.00" y2="394" stroke="#f0f0f0" stroke-width="1"/>
+<text x="635.00" y="414" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#333">100</text>
+<line x1="78" y1="46" x2="78" y2="394" stroke="#333" stroke-width="1.2"/>
+<line x1="78" y1="394" x2="635" y2="394" stroke="#333" stroke-width="1.2"/>
+<text x="356.50" y="424" text-anchor="middle" font-family="sans-serif" font-size="13" fill="#111">Nominal offered load (updates/s)</text>
+<text x="18" y="220.00" text-anchor="middle" font-family="sans-serif" font-size="13" fill="#111" transform="rotate(-90 18 220.00)">Latency (ms)</text>
+<polyline points="78.00,116.75 263.67,166.18 635.00,135.42" fill="none" stroke="#1f77b4" stroke-width="2"/>
+<circle cx="78.00" cy="116.75" r="3" fill="#1f77b4"><title>polling: 7.97</title></circle>
+<circle cx="263.67" cy="166.18" r="3" fill="#1f77b4"><title>polling: 6.55</title></circle>
+<circle cx="635.00" cy="135.42" r="3" fill="#1f77b4"><title>polling: 7.43</title></circle>
+<line x1="655" y1="54" x2="675" y2="54" stroke="#1f77b4" stroke-width="2.5"/>
+<text x="682" y="58" font-family="sans-serif" font-size="11" fill="#222">polling</text>
+<polyline points="78.00,285.57 263.67,274.98 635.00,278.13" fill="none" stroke="#2ca02c" stroke-width="2"/>
+<circle cx="78.00" cy="285.57" r="3" fill="#2ca02c"><title>listen_notify: 3.12</title></circle>
+<circle cx="263.67" cy="274.98" r="3" fill="#2ca02c"><title>listen_notify: 3.42</title></circle>
+<circle cx="635.00" cy="278.13" r="3" fill="#2ca02c"><title>listen_notify: 3.33</title></circle>
+<line x1="655" y1="74" x2="675" y2="74" stroke="#2ca02c" stroke-width="2.5"/>
+<text x="682" y="78" font-family="sans-serif" font-size="11" fill="#222">listen_notify</text>
+<polyline points="78.00,284.69 263.67,295.69 635.00,301.07" fill="none" stroke="#9467bd" stroke-width="2"/>
+<circle cx="78.00" cy="284.69" r="3" fill="#9467bd"><title>kyber_individual: 3.14</title></circle>
+<circle cx="263.67" cy="295.69" r="3" fill="#9467bd"><title>kyber_individual: 2.83</title></circle>
+<circle cx="635.00" cy="301.07" r="3" fill="#9467bd"><title>kyber_individual: 2.67</title></circle>
+<line x1="655" y1="94" x2="675" y2="94" stroke="#9467bd" stroke-width="2.5"/>
+<text x="682" y="98" font-family="sans-serif" font-size="11" fill="#222">kyber_individual</text>
+<polyline points="78.00,274.12 263.67,290.19 635.00,307.34" fill="none" stroke="#ff7f0e" stroke-width="2"/>
+<circle cx="78.00" cy="274.12" r="3" fill="#ff7f0e"><title>kyber_shared: 3.44</title></circle>
+<circle cx="263.67" cy="290.19" r="3" fill="#ff7f0e"><title>kyber_shared: 2.98</title></circle>
+<circle cx="635.00" cy="307.34" r="3" fill="#ff7f0e"><title>kyber_shared: 2.49</title></circle>
+<line x1="655" y1="114" x2="675" y2="114" stroke="#ff7f0e" stroke-width="2.5"/>
+<text x="682" y="118" font-family="sans-serif" font-size="11" fill="#222">kyber_shared</text>
+<polyline points="78.00,297.77 263.67,301.91 635.00,302.57" fill="none" stroke="#7f7f7f" stroke-width="2"/>
+<circle cx="78.00" cy="297.77" r="3" fill="#7f7f7f"><title>in_memory_reference: 2.77</title></circle>
+<circle cx="263.67" cy="301.91" r="3" fill="#7f7f7f"><title>in_memory_reference: 2.65</title></circle>
+<circle cx="635.00" cy="302.57" r="3" fill="#7f7f7f"><title>in_memory_reference: 2.63</title></circle>
+<line x1="655" y1="134" x2="675" y2="134" stroke="#7f7f7f" stroke-width="2.5"/>
+<text x="682" y="138" font-family="sans-serif" font-size="11" fill="#222">in_memory_reference</text>
+</svg>
