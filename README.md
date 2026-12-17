@@ -8,7 +8,9 @@ The [Rust live query client](crates/kyber-client/README.md) handles keyed snapsh
 
 The [territory generator](crates/territory/README.md) builds connected regions and
 checks adjacent claims and save/load consistency. The [load lab](crates/load-lab/README.md)
-compares three observation strategies. See the [first three runs](benchmarks/single-row-v1/README.md).
+compares three observation strategies with seeded XS–XL scenarios, bounded stop conditions,
+Prometheus metrics and a [reproducible Grafana dashboard](benchmarks/grafana/README.md). See
+the [first three runs](benchmarks/single-row-v1/README.md).
 
 ## Replay the simulation without PostgreSQL
 

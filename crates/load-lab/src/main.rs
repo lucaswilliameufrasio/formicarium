@@ -1,8 +1,17 @@
+mod metrics;
+mod scenario;
+
+use std::future::Future;
 use std::future::poll_fn;
 use std::process;
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::metrics::{
+    MetricsServer, MetricsStore, ResourceSampler, ResourceSnapshot, StrategyMetrics,
+};
+use crate::scenario::{ScenarioSize, SeededSchedule};
 use kyber_client::{LiveClient, LiveSubscription, Snapshot, SubscriptionOptions};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -16,6 +25,11 @@ const DEFAULT_UPDATES: u64 = 40;
 const DEFAULT_INTERVAL_MS: u64 = 25;
 const DEFAULT_POLL_INTERVAL_MS: u64 = 10;
 const DEFAULT_TIMEOUT_MS: u64 = 2_000;
+const DEFAULT_SEED: u64 = 1;
+const DEFAULT_MAX_DURATION_MS: u64 = 30_000;
+const DEFAULT_MAX_ERRORS: u64 = 1;
+const DEFAULT_MAX_DIVERGENCES: u64 = 1;
+const DEFAULT_MAX_BACKLOG: u64 = 1_000;
 const WAIT_SLICE: Duration = Duration::from_millis(50);
 
 #[derive(Clone, Debug)]
@@ -26,18 +40,35 @@ struct Config {
     interval_ms: u64,
     poll_interval_ms: u64,
     timeout_ms: u64,
+    scenario: Option<ScenarioSize>,
+    seed: u64,
+    allow_heavy: bool,
+    max_duration_ms: u64,
+    max_errors: u64,
+    max_divergences: u64,
+    max_backlog: u64,
+    metrics_addr: Option<String>,
+    metrics_out: Option<String>,
 }
 
 impl Config {
     fn parse() -> Result<Self, String> {
-        let mut config = Self {
-            url: DEFAULT_URL.to_string(),
-            warmup: DEFAULT_WARMUP,
-            updates: DEFAULT_UPDATES,
-            interval_ms: DEFAULT_INTERVAL_MS,
-            poll_interval_ms: DEFAULT_POLL_INTERVAL_MS,
-            timeout_ms: DEFAULT_TIMEOUT_MS,
-        };
+        let mut url: Option<String> = None;
+        let mut warmup: Option<u64> = None;
+        let mut updates: Option<u64> = None;
+        let mut interval_ms: Option<u64> = None;
+        let mut poll_interval_ms: Option<u64> = None;
+        let mut timeout_ms: Option<u64> = None;
+        let mut scenario: Option<ScenarioSize> = None;
+        let mut seed: Option<u64> = None;
+        let mut allow_heavy = false;
+        let mut max_duration_ms: Option<u64> = None;
+        let mut max_errors: Option<u64> = None;
+        let mut max_divergences: Option<u64> = None;
+        let mut max_backlog: Option<u64> = None;
+        let mut metrics_addr: Option<String> = None;
+        let mut metrics_out: Option<String> = None;
+
         let mut args = std::env::args().skip(1);
         while let Some(arg) = args.next() {
             match arg.as_str() {
@@ -45,15 +76,93 @@ impl Config {
                     print_help();
                     process::exit(0);
                 }
-                "--url" => config.url = next_value(&mut args, &arg)?,
-                "--warmup" => config.warmup = parse_number(&mut args, &arg)?,
-                "--updates" => config.updates = parse_number(&mut args, &arg)?,
-                "--interval-ms" => config.interval_ms = parse_number(&mut args, &arg)?,
-                "--poll-interval-ms" => config.poll_interval_ms = parse_number(&mut args, &arg)?,
-                "--timeout-ms" => config.timeout_ms = parse_number(&mut args, &arg)?,
+                "--url" => url = Some(next_value(&mut args, &arg)?),
+                "--warmup" => warmup = Some(parse_number(&mut args, &arg)?),
+                "--updates" => updates = Some(parse_number(&mut args, &arg)?),
+                "--interval-ms" => interval_ms = Some(parse_number(&mut args, &arg)?),
+                "--poll-interval-ms" => poll_interval_ms = Some(parse_number(&mut args, &arg)?),
+                "--timeout-ms" => timeout_ms = Some(parse_number(&mut args, &arg)?),
+                "--scenario" => {
+                    let value = next_value(&mut args, &arg)?;
+                    scenario = Some(ScenarioSize::parse(&value)?);
+                }
+                "--seed" => seed = Some(parse_number(&mut args, &arg)?),
+                "--allow-heavy" => allow_heavy = true,
+                "--max-duration-ms" => max_duration_ms = Some(parse_number(&mut args, &arg)?),
+                "--max-errors" => max_errors = Some(parse_number(&mut args, &arg)?),
+                "--max-divergences" => max_divergences = Some(parse_number(&mut args, &arg)?),
+                "--max-backlog" => max_backlog = Some(parse_number(&mut args, &arg)?),
+                "--metrics-addr" => metrics_addr = Some(next_value(&mut args, &arg)?),
+                "--metrics-out" => metrics_out = Some(next_value(&mut args, &arg)?),
                 other => return Err(format!("unknown argument: {other}")),
             }
         }
+
+        let mut config = Self {
+            url: DEFAULT_URL.to_string(),
+            warmup: DEFAULT_WARMUP,
+            updates: DEFAULT_UPDATES,
+            interval_ms: DEFAULT_INTERVAL_MS,
+            poll_interval_ms: DEFAULT_POLL_INTERVAL_MS,
+            timeout_ms: DEFAULT_TIMEOUT_MS,
+            scenario: None,
+            seed: DEFAULT_SEED,
+            allow_heavy: false,
+            max_duration_ms: DEFAULT_MAX_DURATION_MS,
+            max_errors: DEFAULT_MAX_ERRORS,
+            max_divergences: DEFAULT_MAX_DIVERGENCES,
+            max_backlog: DEFAULT_MAX_BACKLOG,
+            metrics_addr: None,
+            metrics_out: None,
+        };
+
+        if let Some(size) = scenario {
+            let spec = size.spec();
+            config.scenario = Some(size);
+            config.warmup = spec.warmup;
+            config.updates = spec.updates;
+            config.interval_ms = spec.interval_ms;
+            config.poll_interval_ms = spec.poll_interval_ms;
+            config.timeout_ms = spec.timeout_ms;
+            config.max_duration_ms = spec.max_duration_ms;
+            config.max_backlog = spec.max_backlog;
+        }
+        if let Some(value) = url {
+            config.url = value;
+        }
+        if let Some(value) = warmup {
+            config.warmup = value;
+        }
+        if let Some(value) = updates {
+            config.updates = value;
+        }
+        if let Some(value) = interval_ms {
+            config.interval_ms = value;
+        }
+        if let Some(value) = poll_interval_ms {
+            config.poll_interval_ms = value;
+        }
+        if let Some(value) = timeout_ms {
+            config.timeout_ms = value;
+        }
+        if let Some(value) = seed {
+            config.seed = value;
+        }
+        config.allow_heavy = allow_heavy;
+        if let Some(value) = max_duration_ms {
+            config.max_duration_ms = value;
+        }
+        if let Some(value) = max_errors {
+            config.max_errors = value;
+        }
+        if let Some(value) = max_divergences {
+            config.max_divergences = value;
+        }
+        if let Some(value) = max_backlog {
+            config.max_backlog = value;
+        }
+        config.metrics_addr = metrics_addr;
+        config.metrics_out = metrics_out;
         config.validate()?;
         Ok(config)
     }
@@ -62,11 +171,26 @@ impl Config {
         if self.url.trim().is_empty() {
             return Err("--url must not be empty".to_string());
         }
-        if self.warmup > 1_000 {
-            return Err("--warmup must be <= 1000".to_string());
-        }
-        if !(1..=1_000).contains(&self.updates) {
-            return Err("--updates must be between 1 and 1000".to_string());
+        if let Some(size) = self.scenario {
+            if size.spec().heavy && !self.allow_heavy {
+                return Err(format!(
+                    "scenario {} is heavy; pass --allow-heavy to opt in",
+                    size.as_str()
+                ));
+            }
+            if self.warmup > 10_000 {
+                return Err("--warmup must be <= 10000 with a scenario".to_string());
+            }
+            if !(1..=1_000_000).contains(&self.updates) {
+                return Err("--updates must be between 1 and 1000000 with a scenario".to_string());
+            }
+        } else {
+            if self.warmup > 1_000 {
+                return Err("--warmup must be <= 1000".to_string());
+            }
+            if !(1..=1_000).contains(&self.updates) {
+                return Err("--updates must be between 1 and 1000".to_string());
+            }
         }
         if !(1..=1_000).contains(&self.interval_ms) {
             return Err("--interval-ms must be between 1 and 1000".to_string());
@@ -76,6 +200,28 @@ impl Config {
         }
         if !(100..=10_000).contains(&self.timeout_ms) {
             return Err("--timeout-ms must be between 100 and 10000".to_string());
+        }
+        if !(1..=3_600_000).contains(&self.max_duration_ms) {
+            return Err("--max-duration-ms must be between 1 and 3600000".to_string());
+        }
+        if self.max_errors > 1_000_000 {
+            return Err("--max-errors must be <= 1000000".to_string());
+        }
+        if self.max_divergences > 1_000_000 {
+            return Err("--max-divergences must be <= 1000000".to_string());
+        }
+        if self.max_backlog > 100_000_000 {
+            return Err("--max-backlog must be <= 100000000".to_string());
+        }
+        if let Some(addr) = &self.metrics_addr
+            && addr.trim().is_empty()
+        {
+            return Err("--metrics-addr must not be empty".to_string());
+        }
+        if let Some(path) = &self.metrics_out
+            && path.trim().is_empty()
+        {
+            return Err("--metrics-out must not be empty".to_string());
         }
         Ok(())
     }
@@ -88,11 +234,28 @@ impl Config {
         1_000.0 / self.interval_ms as f64
     }
 
-    fn overall_budget(&self) -> Duration {
-        let workload_ms = self.interval_ms.saturating_mul(self.warmup + self.updates);
-        Duration::from_millis(workload_ms)
-            + Duration::from_millis(self.timeout_ms.saturating_mul(2))
-            + Duration::from_millis(500)
+    fn scenario_json(&self) -> Value {
+        match self.scenario {
+            Some(size) => {
+                let spec = size.spec();
+                json!({
+                    "size": size.as_str(),
+                    "seed": self.seed,
+                    "agents": spec.agents,
+                    "connected_players": spec.connected_players,
+                    "tiles": spec.tiles,
+                    "heavy": spec.heavy,
+                    "allow_heavy": self.allow_heavy,
+                    "schedule": "seeded-jitter-80-120pct",
+                    "trace_fingerprint": scenario::trace_fingerprint(size, self.seed)
+                })
+            }
+            None => json!({
+                "size": "custom",
+                "seed": self.seed,
+                "schedule": "fixed-interval"
+            }),
+        }
     }
 }
 
@@ -113,9 +276,16 @@ fn print_help() {
         "load-lab {WORKLOAD_VERSION}\n\
          Usage: load-lab [--url URL] [--warmup N] [--updates N] [--interval-ms N]\n\
                          [--poll-interval-ms N] [--timeout-ms N]\n\
+                         [--scenario XS|S|M|L|XL] [--seed N] [--allow-heavy]\n\
+                         [--max-duration-ms N] [--max-errors N] [--max-divergences N]\n\
+                         [--max-backlog N] [--metrics-addr HOST:PORT] [--metrics-out PATH]\n\
          Defaults: url={DEFAULT_URL} warmup={DEFAULT_WARMUP} updates={DEFAULT_UPDATES} \
          interval-ms={DEFAULT_INTERVAL_MS} poll-interval-ms={DEFAULT_POLL_INTERVAL_MS} \
-         timeout-ms={DEFAULT_TIMEOUT_MS}"
+         timeout-ms={DEFAULT_TIMEOUT_MS} seed={DEFAULT_SEED}\n\
+         Stop limits: max-duration-ms={DEFAULT_MAX_DURATION_MS} max-errors={DEFAULT_MAX_ERRORS} \
+         max-divergences={DEFAULT_MAX_DIVERGENCES} max-backlog={DEFAULT_MAX_BACKLOG}\n\
+         Heavy scenarios L and XL require --allow-heavy. max-errors=0, max-divergences=0 \
+         or max-backlog=0 disables that limit."
     );
 }
 
@@ -142,11 +312,94 @@ impl Names {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum StopReason {
+    #[default]
+    Completed,
+    MaxDuration,
+    MaxErrors,
+    MaxDivergences,
+    MaxBacklog,
+}
+
+impl StopReason {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Completed => "completed",
+            Self::MaxDuration => "max_duration",
+            Self::MaxErrors => "max_errors",
+            Self::MaxDivergences => "max_divergences",
+            Self::MaxBacklog => "max_backlog",
+        }
+    }
+
+    fn code(self) -> u8 {
+        match self {
+            Self::Completed => 1,
+            Self::MaxDuration => 2,
+            Self::MaxErrors => 3,
+            Self::MaxDivergences => 4,
+            Self::MaxBacklog => 5,
+        }
+    }
+
+    fn from_code(code: u8) -> Self {
+        match code {
+            2 => Self::MaxDuration,
+            3 => Self::MaxErrors,
+            4 => Self::MaxDivergences,
+            5 => Self::MaxBacklog,
+            _ => Self::Completed,
+        }
+    }
+}
+
 #[derive(Default)]
 struct Shared {
     last_observed: AtomicI64,
     max_backlog: AtomicI64,
-    failed: AtomicBool,
+    stop_reason: AtomicU8,
+    errors: AtomicU64,
+    divergences: AtomicU64,
+    attempted: AtomicU64,
+    written: AtomicU64,
+}
+
+impl Shared {
+    fn new() -> Self {
+        Self::default()
+    }
+
+    fn is_stopped(&self) -> bool {
+        self.stop_reason.load(Ordering::Relaxed) != 0
+    }
+
+    fn request_stop(&self, reason: StopReason) {
+        let _ = self.stop_reason.compare_exchange(
+            0,
+            reason.code(),
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        );
+    }
+
+    fn stop_reason(&self) -> StopReason {
+        StopReason::from_code(self.stop_reason.load(Ordering::Relaxed))
+    }
+
+    fn record_error(&self, config: &Config) {
+        let count = self.errors.fetch_add(1, Ordering::Relaxed) + 1;
+        if config.max_errors > 0 && count >= config.max_errors {
+            self.request_stop(StopReason::MaxErrors);
+        }
+    }
+
+    fn record_divergence(&self, config: &Config) {
+        let count = self.divergences.fetch_add(1, Ordering::Relaxed) + 1;
+        if config.max_divergences > 0 && count >= config.max_divergences {
+            self.request_stop(StopReason::MaxDivergences);
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -168,6 +421,7 @@ struct WriterReport {
     errors: Vec<String>,
     last_seq: u64,
     max_backlog: u64,
+    attempted: u64,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -182,6 +436,7 @@ struct RawRun {
     reader: ReaderReport,
     errors: Vec<String>,
     final_select: Option<i64>,
+    stop_reason: StopReason,
 }
 
 fn elapsed_ns(origin: Instant) -> u64 {
@@ -252,9 +507,59 @@ async fn execute_update(
         .map_err(|_| "update timed out".to_string())?
 }
 
-async fn sleep_until(target: Instant) {
-    if let Some(remaining) = target.checked_duration_since(Instant::now()) {
-        tokio::time::sleep(remaining).await;
+async fn sleep_until_or_stop(target: Instant, shared: &Shared) {
+    loop {
+        if shared.is_stopped() {
+            return;
+        }
+        let Some(remaining) = target.checked_duration_since(Instant::now()) else {
+            return;
+        };
+        tokio::time::sleep(remaining.min(WAIT_SLICE)).await;
+    }
+}
+
+async fn sleep_or_stop(wait: Duration, shared: &Shared) {
+    sleep_until_or_stop(Instant::now() + wait, shared).await;
+}
+
+async fn with_stop_timer<F: Future>(config: &Config, shared: &Arc<Shared>, future: F) -> F::Output {
+    let timer_shared = Arc::clone(shared);
+    let duration = Duration::from_millis(config.max_duration_ms);
+    let timer = tokio::spawn(async move {
+        tokio::time::sleep(duration).await;
+        timer_shared.request_stop(StopReason::MaxDuration);
+    });
+    let output = future.await;
+    timer.abort();
+    output
+}
+
+struct WriteSchedule {
+    offset: Duration,
+    interval: Duration,
+    rng: Option<SeededSchedule>,
+}
+
+impl WriteSchedule {
+    fn new(config: &Config, phase: u64) -> Self {
+        Self {
+            offset: Duration::ZERO,
+            interval: Duration::from_millis(config.interval_ms),
+            rng: config
+                .scenario
+                .map(|size| SeededSchedule::new(size, config.seed, phase)),
+        }
+    }
+
+    fn next_target(&mut self, start: Instant) -> Instant {
+        let target = start + self.offset;
+        let delay = match &mut self.rng {
+            Some(rng) => rng.next_delay(),
+            None => self.interval,
+        };
+        self.offset += delay;
+        target
     }
 }
 
@@ -264,15 +569,28 @@ fn observe(
     value: i64,
     origin: Instant,
     warmup: u64,
-) {
+    expected_final: i64,
+    previous: &mut Option<i64>,
+) -> bool {
     let now = elapsed_ns(origin);
     shared.last_observed.fetch_max(value, Ordering::Relaxed);
+    let mut divergent = false;
     if value > 0 && value as u64 > warmup {
+        if value > expected_final || value < 1 {
+            divergent = true;
+        }
+        if let Some(prev) = *previous
+            && value < prev
+        {
+            divergent = true;
+        }
+        *previous = Some(value);
         observations.push(Observation {
             value,
             observed_at_ns: now,
         });
     }
+    divergent
 }
 
 async fn run_writer(
@@ -289,41 +607,63 @@ async fn run_writer(
         Ok(stmt) => stmt,
         Err(err) => {
             report.errors.push(err);
-            shared.failed.store(true, Ordering::Relaxed);
+            shared.record_error(config);
             return report;
         }
     };
-    let interval = Duration::from_millis(config.interval_ms);
+    let mut warmup_schedule = WriteSchedule::new(config, 1);
     let warmup_start = Instant::now();
     for index in 0..config.warmup {
+        if shared.is_stopped() {
+            return report;
+        }
+        let target = warmup_schedule.next_target(warmup_start);
+        sleep_until_or_stop(target, shared).await;
+        if shared.is_stopped() {
+            return report;
+        }
         let seq = index + 1;
-        sleep_until(warmup_start + interval * index as u32).await;
         if let Err(err) = execute_update(client, &stmt, seq as i64, wait).await {
             report
                 .errors
                 .push(format!("warmup update {seq} failed: {err}"));
-            shared.failed.store(true, Ordering::Relaxed);
-            return report;
+            shared.record_error(config);
+            if shared.is_stopped() {
+                return report;
+            }
         }
     }
-    if config.warmup > 0 {
+    if config.warmup > 0 && !shared.is_stopped() {
         let deadline = Instant::now() + wait;
         while shared.last_observed.load(Ordering::Relaxed) < config.warmup as i64 {
+            if shared.is_stopped() {
+                return report;
+            }
             if Instant::now() >= deadline {
                 report
                     .errors
                     .push("timed out waiting for warmup observation".to_string());
-                shared.failed.store(true, Ordering::Relaxed);
+                shared.record_error(config);
                 return report;
             }
-            tokio::time::sleep(Duration::from_millis(1)).await;
+            sleep_or_stop(Duration::from_millis(1), shared).await;
         }
     }
     let measure_start = Instant::now();
+    let mut measure_schedule = WriteSchedule::new(config, 2);
     for index in 0..config.updates {
+        if shared.is_stopped() {
+            break;
+        }
+        let target = measure_schedule.next_target(measure_start);
+        sleep_until_or_stop(target, shared).await;
+        if shared.is_stopped() {
+            break;
+        }
         let seq = config.warmup + index + 1;
-        sleep_until(measure_start + interval * index as u32).await;
         let before = elapsed_ns(origin);
+        report.attempted = report.attempted.saturating_add(1);
+        shared.attempted.fetch_add(1, Ordering::Relaxed);
         match execute_update(client, &stmt, seq as i64, wait).await {
             Ok(()) => {
                 let after = elapsed_ns(origin);
@@ -333,18 +673,25 @@ async fn run_writer(
                     after_update_ns: after,
                 });
                 report.last_seq = seq;
+                shared.written.fetch_add(1, Ordering::Relaxed);
                 let observed = shared.last_observed.load(Ordering::Relaxed);
                 let backlog = (seq as i64 - observed).max(0);
                 shared.max_backlog.fetch_max(backlog, Ordering::Relaxed);
+                if config.max_backlog > 0 && backlog as u64 >= config.max_backlog {
+                    shared.request_stop(StopReason::MaxBacklog);
+                    break;
+                }
             }
             Err(err) => {
                 report.errors.push(format!("update {seq} failed: {err}"));
-                shared.failed.store(true, Ordering::Relaxed);
-                break;
+                shared.record_error(config);
+                if shared.is_stopped() {
+                    break;
+                }
             }
         }
     }
-    report.max_backlog = shared.max_backlog.load(Ordering::Relaxed) as u64;
+    report.max_backlog = shared.max_backlog.load(Ordering::Relaxed).max(0) as u64;
     report
 }
 
@@ -359,29 +706,41 @@ async fn run_polling_reader(
     let wait = Duration::from_millis(config.timeout_ms);
     let interval = Duration::from_millis(config.poll_interval_ms);
     let final_seq = config.final_seq() as i64;
+    let mut previous = None;
     loop {
-        if shared.failed.load(Ordering::Relaxed) {
+        if shared.is_stopped() {
             break;
         }
         match query_select(client, stmt, wait).await {
             Ok(value) => {
-                observe(
+                let divergent = observe(
                     shared,
                     &mut report.observations,
                     value,
                     origin,
                     config.warmup,
+                    final_seq,
+                    &mut previous,
                 );
+                if divergent {
+                    shared.record_divergence(config);
+                    if shared.is_stopped() {
+                        break;
+                    }
+                }
                 if value >= final_seq {
                     break;
                 }
             }
             Err(err) => {
                 report.errors.push(err);
-                break;
+                shared.record_error(config);
+                if shared.is_stopped() {
+                    break;
+                }
             }
         }
-        tokio::time::sleep(interval).await;
+        sleep_or_stop(interval, shared).await;
     }
     report
 }
@@ -397,31 +756,44 @@ async fn run_listen_reader(
     let mut report = ReaderReport::default();
     let wait = Duration::from_millis(config.timeout_ms);
     let final_seq = config.final_seq() as i64;
+    let mut previous = None;
     loop {
-        if shared.failed.load(Ordering::Relaxed) {
+        if shared.is_stopped() {
             break;
         }
         match timeout(WAIT_SLICE, notifications.recv()).await {
             Ok(Some(_notification)) => match query_select(client, stmt, wait).await {
                 Ok(value) => {
-                    observe(
+                    let divergent = observe(
                         shared,
                         &mut report.observations,
                         value,
                         origin,
                         config.warmup,
+                        final_seq,
+                        &mut previous,
                     );
+                    if divergent {
+                        shared.record_divergence(config);
+                        if shared.is_stopped() {
+                            break;
+                        }
+                    }
                     if value >= final_seq {
                         break;
                     }
                 }
                 Err(err) => {
                     report.errors.push(err);
-                    break;
+                    shared.record_error(config);
+                    if shared.is_stopped() {
+                        break;
+                    }
                 }
             },
             Ok(None) => {
                 report.errors.push("notification stream ended".to_string());
+                shared.record_error(config);
                 break;
             }
             Err(_) => {}
@@ -462,37 +834,49 @@ async fn run_kyber_reader(
 ) -> ReaderReport {
     let mut report = ReaderReport::default();
     let final_seq = config.final_seq() as i64;
+    let mut previous = None;
     loop {
-        if shared.failed.load(Ordering::Relaxed) {
+        if shared.is_stopped() {
             break;
         }
         match timeout(WAIT_SLICE, subscription.next()).await {
             Ok(Some(Ok(delivery))) => match snapshot_value(&delivery.snapshot) {
                 Ok(value) => {
-                    observe(
+                    let divergent = observe(
                         shared,
                         &mut report.observations,
                         value,
                         origin,
                         config.warmup,
+                        final_seq,
+                        &mut previous,
                     );
+                    if divergent {
+                        shared.record_divergence(config);
+                        if shared.is_stopped() {
+                            break;
+                        }
+                    }
                     if value >= final_seq {
                         break;
                     }
                 }
                 Err(err) => {
                     report.errors.push(err);
+                    shared.record_error(config);
                     break;
                 }
             },
             Ok(Some(Err(err))) => {
                 report.errors.push(format!("kyber delivery failed: {err}"));
+                shared.record_error(config);
                 break;
             }
             Ok(None) => {
                 report
                     .errors
                     .push("kyber subscription stream ended".to_string());
+                shared.record_error(config);
                 break;
             }
             Err(_) => {}
@@ -501,15 +885,19 @@ async fn run_kyber_reader(
     report
 }
 
-async fn run_polling(config: &Config, table: &str) -> RawRun {
+async fn run_polling(
+    config: &Config,
+    table: &str,
+    shared: &Arc<Shared>,
+    origin: Instant,
+) -> RawRun {
     let mut raw = RawRun::default();
-    let shared = Shared::default();
-    let origin = Instant::now();
     let wait = Duration::from_millis(config.timeout_ms);
     let writer_client = match connect(&config.url).await {
         Ok(client) => client,
         Err(err) => {
             raw.errors.push(format!("writer {err}"));
+            shared.record_error(config);
             return raw;
         }
     };
@@ -517,6 +905,7 @@ async fn run_polling(config: &Config, table: &str) -> RawRun {
         Ok(client) => client,
         Err(err) => {
             raw.errors.push(format!("reader {err}"));
+            shared.record_error(config);
             return raw;
         }
     };
@@ -525,35 +914,35 @@ async fn run_polling(config: &Config, table: &str) -> RawRun {
         Ok(stmt) => stmt,
         Err(err) => {
             raw.errors.push(err);
+            shared.record_error(config);
             return raw;
         }
     };
-    match timeout(config.overall_budget(), async {
+    let (writer, reader) = with_stop_timer(config, shared, async {
         tokio::join!(
-            run_writer(&writer_client, table, config, &shared, origin),
-            run_polling_reader(&reader_client, &stmt, config, &shared, origin)
+            run_writer(&writer_client, table, config, shared.as_ref(), origin),
+            run_polling_reader(&reader_client, &stmt, config, shared.as_ref(), origin)
         )
     })
-    .await
-    {
-        Ok((writer, reader)) => {
-            raw.writer = writer;
-            raw.reader = reader;
-        }
-        Err(_) => raw.errors.push("polling strategy timed out".to_string()),
-    }
+    .await;
+    raw.writer = writer;
+    raw.reader = reader;
     raw
 }
 
-async fn run_listen_notify(config: &Config, names: &Names) -> RawRun {
+async fn run_listen_notify(
+    config: &Config,
+    names: &Names,
+    shared: &Arc<Shared>,
+    origin: Instant,
+) -> RawRun {
     let mut raw = RawRun::default();
-    let shared = Shared::default();
-    let origin = Instant::now();
     let wait = Duration::from_millis(config.timeout_ms);
     let writer_client = match connect(&config.url).await {
         Ok(client) => client,
         Err(err) => {
             raw.errors.push(format!("writer {err}"));
+            shared.record_error(config);
             return raw;
         }
     };
@@ -562,6 +951,7 @@ async fn run_listen_notify(config: &Config, names: &Names) -> RawRun {
         Ok(pair) => pair,
         Err(err) => {
             raw.errors.push(format!("listener connect failed: {err}"));
+            shared.record_error(config);
             return raw;
         }
     };
@@ -586,6 +976,7 @@ async fn run_listen_notify(config: &Config, names: &Names) -> RawRun {
         .and_then(|res| res.map_err(|err| format!("LISTEN failed: {err}")))
     {
         raw.errors.push(err);
+        shared.record_error(config);
         return raw;
     }
     let sql = format!("select value from {} where id = 1", names.table);
@@ -593,43 +984,42 @@ async fn run_listen_notify(config: &Config, names: &Names) -> RawRun {
         Ok(stmt) => stmt,
         Err(err) => {
             raw.errors.push(err);
+            shared.record_error(config);
             return raw;
         }
     };
-    match timeout(config.overall_budget(), async {
+    let (writer, reader) = with_stop_timer(config, shared, async {
         tokio::join!(
-            run_writer(&writer_client, &names.table, config, &shared, origin),
+            run_writer(
+                &writer_client,
+                &names.table,
+                config,
+                shared.as_ref(),
+                origin
+            ),
             run_listen_reader(
                 &listener_client,
                 &mut notify_rx,
                 &stmt,
                 config,
-                &shared,
+                shared.as_ref(),
                 origin
             )
         )
     })
-    .await
-    {
-        Ok((writer, reader)) => {
-            raw.writer = writer;
-            raw.reader = reader;
-        }
-        Err(_) => raw
-            .errors
-            .push("listen_notify strategy timed out".to_string()),
-    }
+    .await;
+    raw.writer = writer;
+    raw.reader = reader;
     raw
 }
 
-async fn run_kyber(config: &Config, table: &str) -> RawRun {
+async fn run_kyber(config: &Config, table: &str, shared: &Arc<Shared>, origin: Instant) -> RawRun {
     let mut raw = RawRun::default();
-    let shared = Shared::default();
-    let origin = Instant::now();
     let writer_client = match connect(&config.url).await {
         Ok(client) => client,
         Err(err) => {
             raw.errors.push(format!("writer {err}"));
+            shared.record_error(config);
             return raw;
         }
     };
@@ -637,6 +1027,7 @@ async fn run_kyber(config: &Config, table: &str) -> RawRun {
         Ok(client) => client,
         Err(err) => {
             raw.errors.push(format!("kyber connect failed: {err}"));
+            shared.record_error(config);
             return raw;
         }
     };
@@ -652,6 +1043,7 @@ async fn run_kyber(config: &Config, table: &str) -> RawRun {
         Ok(subscription) => subscription,
         Err(err) => {
             raw.errors.push(format!("kyber subscribe failed: {err}"));
+            shared.record_error(config);
             return raw;
         }
     };
@@ -660,33 +1052,28 @@ async fn run_kyber(config: &Config, table: &str) -> RawRun {
         Ok(value) => {
             raw.errors
                 .push(format!("unexpected initial snapshot value {value}"));
+            shared.record_error(config);
             let _ = subscription.unsubscribe().await;
             let _ = live.close().await;
             return raw;
         }
         Err(err) => {
             raw.errors.push(err);
+            shared.record_error(config);
             let _ = subscription.unsubscribe().await;
             let _ = live.close().await;
             return raw;
         }
     }
-    match timeout(config.overall_budget(), async {
+    let (writer, reader) = with_stop_timer(config, shared, async {
         tokio::join!(
-            run_writer(&writer_client, table, config, &shared, origin),
-            run_kyber_reader(&mut subscription, config, &shared, origin)
+            run_writer(&writer_client, table, config, shared.as_ref(), origin),
+            run_kyber_reader(&mut subscription, config, shared.as_ref(), origin)
         )
     })
-    .await
-    {
-        Ok((writer, reader)) => {
-            raw.writer = writer;
-            raw.reader = reader;
-        }
-        Err(_) => raw
-            .errors
-            .push("kyber_client strategy timed out".to_string()),
-    }
+    .await;
+    raw.writer = writer;
+    raw.reader = reader;
     if let Err(err) = subscription.unsubscribe().await {
         raw.errors.push(format!("kyber unsubscribe failed: {err}"));
     }
@@ -787,6 +1174,7 @@ fn analyze(strategy: &str, settings: Value, config: &Config, raw: &RawRun) -> Va
     let p99 = percentile(&latencies, 99);
 
     let written_count = raw.writer.samples.len() as u64;
+    let attempted_count = raw.writer.attempted.max(written_count);
     let first_ns = raw
         .writer
         .samples
@@ -805,13 +1193,14 @@ fn analyze(strategy: &str, settings: Value, config: &Config, raw: &RawRun) -> Va
         (None, None) => 0,
     };
     let span_ns = first_ns.map_or(0, |start| end_ns.saturating_sub(start));
-    let (written_rate_hz, observed_rate_hz) = if span_ns > 0 {
+    let (written_rate_hz, observed_rate_hz, offered_rate_hz) = if span_ns > 0 {
         (
             written_count as f64 * 1e9 / span_ns as f64,
             observed_updates as f64 * 1e9 / span_ns as f64,
+            attempted_count as f64 * 1e9 / span_ns as f64,
         )
     } else {
-        (0.0, 0.0)
+        (0.0, 0.0, 0.0)
     };
     let final_backlog = final_observed
         .map(|value| (expected_final - value).max(0) as u64)
@@ -845,6 +1234,7 @@ fn analyze(strategy: &str, settings: Value, config: &Config, raw: &RawRun) -> Va
         "strategy": strategy,
         "settings": settings,
         "workload_version": WORKLOAD_VERSION,
+        "stop_reason": raw.stop_reason.as_str(),
         "workload": {
             "warmup": config.warmup,
             "updates": config.updates,
@@ -854,6 +1244,7 @@ fn analyze(strategy: &str, settings: Value, config: &Config, raw: &RawRun) -> Va
         },
         "counts": {
             "written": written_count,
+            "attempted": attempted_count,
             "observed": observed_updates,
             "coalesced": coalesced,
             "unobserved": unobserved
@@ -865,6 +1256,8 @@ fn analyze(strategy: &str, settings: Value, config: &Config, raw: &RawRun) -> Va
         "final_match": final_match,
         "errors": errors,
         "summary": {
+            "offered_rate_hz": offered_rate_hz,
+            "delivered_rate_hz": written_rate_hz,
             "written_rate_hz": written_rate_hz,
             "observed_rate_hz": observed_rate_hz,
             "latency_ns": {
@@ -885,6 +1278,190 @@ fn analyze(strategy: &str, settings: Value, config: &Config, raw: &RawRun) -> Va
     })
 }
 
+async fn query_wal_lsn(client: &Client, wait: Duration) -> Result<String, String> {
+    let query = async {
+        let row = client
+            .query_one("select pg_current_wal_lsn()::text", &[])
+            .await
+            .map_err(|err| format!("wal lsn query failed: {err}"))?;
+        row.try_get::<_, String>(0)
+            .map_err(|err| format!("wal lsn decode failed: {err}"))
+    };
+    timeout(wait, query)
+        .await
+        .map_err(|_| "wal lsn query timed out".to_string())?
+}
+
+async fn query_wal_delta(
+    client: &Client,
+    start_lsn: &str,
+    wait: Duration,
+) -> Result<(String, i64), String> {
+    let params: [&(dyn tokio_postgres::types::ToSql + Sync); 1] = [&start_lsn];
+    let query = async {
+        let row = client
+            .query_one(
+                "select pg_current_wal_lsn()::text, \
+                 pg_wal_lsn_diff(pg_current_wal_lsn(), $1::text::pg_lsn)::bigint",
+                &params,
+            )
+            .await
+            .map_err(|err| format!("wal delta query failed: {err}"))?;
+        let end: String = row
+            .try_get(0)
+            .map_err(|err| format!("wal end lsn decode failed: {err}"))?;
+        let delta: i64 = row
+            .try_get(1)
+            .map_err(|err| format!("wal delta decode failed: {err}"))?;
+        Ok((end, delta))
+    };
+    timeout(wait, query)
+        .await
+        .map_err(|_| "wal delta query timed out".to_string())?
+}
+
+async fn measure_wal(client: &Client, wait: Duration, start: Result<String, String>) -> Value {
+    let start_lsn = match start {
+        Ok(value) => value,
+        Err(err) => {
+            return json!({
+                "start_lsn": null,
+                "end_lsn": null,
+                "delta_bytes": null,
+                "error": err
+            });
+        }
+    };
+    match query_wal_delta(client, &start_lsn, wait).await {
+        Ok((end_lsn, delta_bytes)) => json!({
+            "start_lsn": start_lsn,
+            "end_lsn": end_lsn,
+            "delta_bytes": delta_bytes,
+            "error": null
+        }),
+        Err(err) => json!({
+            "start_lsn": start_lsn,
+            "end_lsn": null,
+            "delta_bytes": null,
+            "error": err
+        }),
+    }
+}
+
+fn resource_json(snapshot: &ResourceSnapshot) -> Value {
+    json!({
+        "source": "linux /proc/self/stat + /proc/self/statm",
+        "scope": "load-lab generator process (all threads)",
+        "cpu_seconds": snapshot.cpu_seconds,
+        "cpu_percent": snapshot.cpu_percent,
+        "rss_bytes_peak": snapshot.rss_bytes_peak,
+        "rss_bytes_last": snapshot.rss_bytes_last,
+        "samples": snapshot.samples,
+        "wall_seconds": snapshot.wall_seconds,
+        "error": snapshot.error
+    })
+}
+
+fn update_metrics_from_report(metrics: &MetricsStore, strategy: &str, report: &Value) {
+    metrics.update_strategy(strategy, |entry: &mut StrategyMetrics| {
+        let summary = &report["summary"];
+        let resources = &report["resources"];
+        let counts = &report["counts"];
+        entry.offered_rate_hz = summary["offered_rate_hz"].as_f64().unwrap_or(0.0);
+        entry.delivered_rate_hz = summary["delivered_rate_hz"].as_f64().unwrap_or(0.0);
+        entry.observed_rate_hz = summary["observed_rate_hz"].as_f64().unwrap_or(0.0);
+        entry.backlog_max = summary["backlog"]["max"].as_u64().unwrap_or(0);
+        entry.backlog_final = summary["backlog"]["final"].as_u64().unwrap_or(0);
+        entry.latency_p50_s = summary["latency_ns"]["p50"]
+            .as_u64()
+            .map(|ns| ns as f64 / 1e9);
+        entry.latency_p95_s = summary["latency_ns"]["p95"]
+            .as_u64()
+            .map(|ns| ns as f64 / 1e9);
+        entry.latency_p99_s = summary["latency_ns"]["p99"]
+            .as_u64()
+            .map(|ns| ns as f64 / 1e9);
+        entry.generator_cpu_seconds = resources["generator"]["cpu_seconds"]
+            .as_f64()
+            .unwrap_or(0.0);
+        entry.generator_cpu_percent = resources["generator"]["cpu_percent"]
+            .as_f64()
+            .unwrap_or(0.0);
+        entry.generator_rss_bytes_peak = resources["generator"]["rss_bytes_peak"]
+            .as_u64()
+            .unwrap_or(0);
+        entry.generator_rss_bytes_last = resources["generator"]["rss_bytes_last"]
+            .as_u64()
+            .unwrap_or(0);
+        entry.wal_delta_bytes = resources["postgres_wal"]["delta_bytes"]
+            .as_i64()
+            .unwrap_or(0);
+        entry.final_match = report["final_match"].as_bool().unwrap_or(false);
+        entry.divergent = report["divergent"].as_bool().unwrap_or(false);
+        entry.written = counts["written"].as_u64().unwrap_or(0);
+        entry.observed = counts["observed"].as_u64().unwrap_or(0);
+        entry.coalesced = counts["coalesced"].as_u64().unwrap_or(0);
+        entry.unobserved = counts["unobserved"].as_u64().unwrap_or(0);
+        entry.errors = report["errors"]
+            .as_array()
+            .map_or(0, |errors| errors.len() as u64);
+        entry.stop_reason = report["stop_reason"]
+            .as_str()
+            .unwrap_or("unknown")
+            .to_string();
+        entry.completed = true;
+    });
+}
+
+struct LiveMetricsTask {
+    done: Arc<AtomicBool>,
+    handle: tokio::task::JoinHandle<()>,
+}
+
+impl LiveMetricsTask {
+    async fn finish(self) {
+        self.done.store(true, Ordering::Relaxed);
+        let _ = self.handle.await;
+    }
+}
+
+fn spawn_live_metrics(
+    store: MetricsStore,
+    strategy: &'static str,
+    shared: Arc<Shared>,
+    origin: Instant,
+) -> LiveMetricsTask {
+    let done = Arc::new(AtomicBool::new(false));
+    let task_done = Arc::clone(&done);
+    let handle = tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(Duration::from_millis(100));
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            ticker.tick().await;
+            if task_done.load(Ordering::Relaxed) {
+                break;
+            }
+            let elapsed = origin.elapsed().as_secs_f64().max(0.001);
+            let attempted = shared.attempted.load(Ordering::Relaxed);
+            let written = shared.written.load(Ordering::Relaxed);
+            let backlog = shared.max_backlog.load(Ordering::Relaxed).max(0) as u64;
+            let errors = shared.errors.load(Ordering::Relaxed);
+            let divergences = shared.divergences.load(Ordering::Relaxed);
+            store.update_strategy(strategy, |entry| {
+                if !entry.completed {
+                    entry.offered_rate_hz = attempted as f64 / elapsed;
+                    entry.delivered_rate_hz = written as f64 / elapsed;
+                    entry.backlog_max = backlog;
+                    entry.errors = errors;
+                    entry.divergent = divergences > 0;
+                    entry.written = written;
+                }
+            });
+        }
+    });
+    LiveMetricsTask { done, handle }
+}
+
 async fn cleanup(setup: &Client, names: &Names, wait: Duration) -> Result<(), String> {
     let sql = format!(
         "drop table if exists {}; drop function if exists {}();",
@@ -896,7 +1473,16 @@ async fn cleanup(setup: &Client, names: &Names, wait: Duration) -> Result<(), St
         .map_err(|err| format!("cleanup failed: {err}"))
 }
 
-async fn run(config: &Config) -> Result<Value, String> {
+async fn run(config: &Config, metrics: &MetricsStore) -> Result<Value, String> {
+    if let Some(size) = config.scenario
+        && size.spec().heavy
+        && !config.allow_heavy
+    {
+        return Err(format!(
+            "scenario {} is heavy; pass --allow-heavy to opt in",
+            size.as_str()
+        ));
+    }
     let setup = connect(&config.url).await?;
     let names = Names::new();
     let wait = Duration::from_millis(config.timeout_ms);
@@ -938,26 +1524,53 @@ async fn run(config: &Config) -> Result<Value, String> {
                 .await
                 .map_err(|_| "reset timed out".to_string())?
                 .map_err(|err| format!("reset failed: {err}"))?;
+            let wal_start = query_wal_lsn(&setup, wait).await;
+            metrics.begin_strategy(strategy);
+            let sampler = ResourceSampler::start();
+            let shared = Arc::new(Shared::new());
+            let origin = Instant::now();
+            let live = spawn_live_metrics(metrics.clone(), strategy, Arc::clone(&shared), origin);
             let mut raw = match strategy {
-                "polling" => run_polling(config, &names.table).await,
-                "listen_notify" => run_listen_notify(config, &names).await,
-                "kyber_client" => run_kyber(config, &names.table).await,
+                "polling" => run_polling(config, &names.table, &shared, origin).await,
+                "listen_notify" => run_listen_notify(config, &names, &shared, origin).await,
+                "kyber_client" => run_kyber(config, &names.table, &shared, origin).await,
                 _ => unreachable!(),
             };
+            live.finish().await;
+            let resources = sampler.finish().await;
+            let wal = measure_wal(&setup, wait, wal_start).await;
             match query_select(&setup, &select_stmt, wait).await {
                 Ok(value) => raw.final_select = Some(value),
-                Err(err) => raw.errors.push(format!("final select failed: {err}")),
+                Err(err) => {
+                    raw.errors.push(format!("final select failed: {err}"));
+                    shared.record_error(config);
+                }
             }
+            raw.stop_reason = shared.stop_reason();
             let settings = match strategy {
                 "polling" => json!({"poll_interval_ms": config.poll_interval_ms}),
                 "listen_notify" => json!({"mechanism": "LISTEN/NOTIFY then SELECT"}),
                 "kyber_client" => json!({"crate": "kyber-client"}),
                 _ => unreachable!(),
             };
-            reports.push(analyze(strategy, settings, config, &raw));
+            let mut report = analyze(strategy, settings, config, &raw);
+            report["resources"] = json!({
+                "generator": resource_json(&resources),
+                "postgres_wal": wal
+            });
+            update_metrics_from_report(metrics, strategy, &report);
+            reports.push(report);
         }
+        let top_stop_reason = reports
+            .iter()
+            .map(|report| report["stop_reason"].as_str().unwrap_or("unknown"))
+            .find(|reason| *reason != "completed")
+            .unwrap_or("completed")
+            .to_string();
         Ok(json!({
             "workload_version": WORKLOAD_VERSION,
+            "scenario": config.scenario_json(),
+            "stop_reason": top_stop_reason,
             "config": {
                 "warmup": config.warmup,
                 "updates": config.updates,
@@ -965,7 +1578,14 @@ async fn run(config: &Config) -> Result<Value, String> {
                 "poll_interval_ms": config.poll_interval_ms,
                 "timeout_ms": config.timeout_ms,
                 "target_rate_hz": config.target_rate_hz(),
-                "table": names.table
+                "table": names.table,
+                "scenario": config.scenario.map(|size| size.as_str()).unwrap_or("custom"),
+                "seed": config.seed,
+                "allow_heavy": config.allow_heavy,
+                "max_duration_ms": config.max_duration_ms,
+                "max_errors": config.max_errors,
+                "max_divergences": config.max_divergences,
+                "max_backlog": config.max_backlog
             },
             "strategies": reports
         }))
@@ -990,7 +1610,39 @@ async fn main() {
             process::exit(2);
         }
     };
-    match run(&config).await {
+    let scenario_label = config
+        .scenario
+        .map(ScenarioSize::as_str)
+        .unwrap_or("custom");
+    let metrics = MetricsStore::new(scenario_label, config.seed, WORKLOAD_VERSION);
+    let server = match &config.metrics_addr {
+        Some(addr) => match MetricsServer::start(addr, metrics.clone()).await {
+            Ok(server) => Some(server),
+            Err(err) => {
+                eprintln!("load-lab failed: {err}");
+                process::exit(1);
+            }
+        },
+        None => None,
+    };
+    let result = run(&config, &metrics).await;
+    metrics.set_active(false);
+    let rendered_metrics = metrics.render();
+    let metrics_write_result = match &config.metrics_out {
+        Some(path) => std::fs::write(path, &rendered_metrics)
+            .map_err(|err| format!("write metrics to {path} failed: {err}")),
+        None => Ok(()),
+    };
+    if let Some(server) = server {
+        server.abort();
+    }
+    let result = match (result, metrics_write_result) {
+        (Ok(output), Ok(())) => Ok(output),
+        (Err(err), Ok(())) => Err(err),
+        (Ok(_), Err(err)) => Err(err),
+        (Err(err), Err(metrics_err)) => Err(format!("{err}; {metrics_err}")),
+    };
+    match result {
         Ok(output) => match serde_json::to_string_pretty(&output) {
             Ok(text) => println!("{text}"),
             Err(err) => {
@@ -1017,6 +1669,15 @@ mod tests {
             interval_ms: 20,
             poll_interval_ms: 10,
             timeout_ms: 2_000,
+            scenario: None,
+            seed: DEFAULT_SEED,
+            allow_heavy: false,
+            max_duration_ms: DEFAULT_MAX_DURATION_MS,
+            max_errors: DEFAULT_MAX_ERRORS,
+            max_divergences: DEFAULT_MAX_DIVERGENCES,
+            max_backlog: DEFAULT_MAX_BACKLOG,
+            metrics_addr: None,
+            metrics_out: None,
         }
     }
 
@@ -1071,6 +1732,7 @@ mod tests {
                 errors: Vec::new(),
                 last_seq: 5,
                 max_backlog: 2,
+                attempted: 3,
             },
             reader: ReaderReport {
                 observations: vec![
@@ -1087,6 +1749,7 @@ mod tests {
             },
             errors: Vec::new(),
             final_select: Some(5),
+            stop_reason: StopReason::Completed,
         };
         let report = analyze("polling", json!({}), &config, &raw);
         assert_eq!(report["counts"]["observed"], 3);
@@ -1110,6 +1773,7 @@ mod tests {
                 errors: Vec::new(),
                 last_seq: 3,
                 max_backlog: 1,
+                attempted: 1,
             },
             reader: ReaderReport {
                 observations: vec![Observation {
@@ -1120,10 +1784,20 @@ mod tests {
             },
             errors: Vec::new(),
             final_select: Some(2),
+            stop_reason: StopReason::Completed,
         };
         let report = analyze("listen_notify", json!({}), &config, &raw);
         assert_eq!(report["final_match"], false);
         assert_eq!(report["divergent"], true);
         assert_eq!(report["summary"]["backlog"]["final"], 2);
+    }
+
+    #[test]
+    fn heavy_scenarios_require_allow_heavy() {
+        let mut config = test_config();
+        config.scenario = Some(ScenarioSize::L);
+        assert!(config.validate().is_err());
+        config.allow_heavy = true;
+        assert!(config.validate().is_ok());
     }
 }
