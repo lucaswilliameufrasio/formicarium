@@ -7,10 +7,46 @@ The [simulation](crates/simulation/README.md) runs headlessly, independently of 
 The [Rust live query client](crates/kyber-client/README.md) handles keyed snapshots, ordered edits, digest checks and worker recovery. The original latency probe still uses its own single-row protocol path so those measurements remain comparable.
 
 The [territory generator](crates/territory/README.md) builds connected regions and
-checks adjacent claims and save/load consistency. The [load lab](crates/load-lab/README.md)
+checks adjacent claims and save/load consistency. The [settlement economy](crates/settlement/README.md)
+models deterministic population, production, consumption and a source/sink ledger with
+canonical state/log replay. The [load lab](crates/load-lab/README.md)
 compares three observation strategies with seeded XS–XL scenarios, bounded stop conditions,
 Prometheus metrics and a [reproducible Grafana dashboard](benchmarks/grafana/README.md). See
-the [first three runs](benchmarks/single-row-v1/README.md).
+the [first three runs](benchmarks/single-row-v1/README.md). The [sync lab](crates/sync-lab/README.md)
+compares five synchronization strategies (polling, LISTEN/NOTIFY, individual Kyber, shared
+Kyber and a non-durable in-memory reference) under identical seeded traces, including sparse,
+hotspot, complex aggregate, slow-reader and reconnect scenarios.
+
+## Run the authoritative session server
+
+The [server](crates/server/README.md) owns a deterministic territory world in an actor task,
+serializes conflicting claims, enforces player/spectator views with private stockpiles,
+bounds slow-reader queues, supports reconnect snapshots and includes deterministic bots with
+atomic transfer proposals. Its HTTP/WebSocket protocol is documented in the crate README.
+
+```sh
+mise x -- cargo run --locked -p server -- --addr 127.0.0.1:8080
+# bots act even with no human connected:
+mise x -- cargo run --locked -p server -- --addr 127.0.0.1:8080 --bots --bot-interval-ms 250
+```
+
+WebSocket endpoints: `/ws?role=player&id=1`, `/ws?role=player&id=2` and `/ws?role=spectator`.
+The server is in-memory (restart resets the world), uses query-parameter demo identities and
+is not yet the Bevy/Atlas browser client. The standalone settlement economy is tested with:
+
+```sh
+mise x -- cargo test --locked -p settlement
+mise x -- cargo run --locked -p settlement --example headless -- 20
+```
+
+The five-strategy trace comparison uses the local PostgreSQL 19 + Kyber lab:
+
+```sh
+mise x -- cargo run --release --locked -p sync-lab -- \
+  --scenario sparse --seed 7 --updates 24 --interval-ms 8 --timeout-ms 8000
+mise x -- cargo run --release --locked -p sync-lab -- \
+  --scenario all --seed 7 --updates 24 --interval-ms 8 --timeout-ms 8000
+```
 
 ## Replay the simulation without PostgreSQL
 
