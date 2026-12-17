@@ -1,2 +1,5 @@
 /target/
 .env*
+
+# Generated WASM client bundle
+crates/client/web/pkg/

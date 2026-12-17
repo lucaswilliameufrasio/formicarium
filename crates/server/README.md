@@ -163,8 +163,8 @@ session with ownership, proposal and stockpile conservation invariants.
 ## Limits
 
 - Single-process, in-memory authoritative session; no persistence across server
-  restarts, external authentication provider, TLS, per-IP rate limiting or browser
-  client yet.
+  restarts, external authentication provider, TLS or per-IP rate limiting. The playable
+  browser client is in [`crates/client`](../client/README.md).
 - Regions use `territory`'s deterministic graph; resource yields are public while the
   stockpile ledger is private per player. Bots are simple deterministic actors, not
   strategic players.
@@ -172,5 +172,4 @@ session with ownership, proposal and stockpile conservation invariants.
   server currently uses its own stockpile ledger for claims, transfers and bots and
   does not yet tick `settlement` inside a session.
 - This crate covers roadmap issues #5 and #7's server-side acceptance; the playable
-  Bevy/Atlas client (#6) is a separate step and still needs the Atlas palette/type
-  choice.
+  Bevy/Atlas client (#6) lives in [`crates/client`](../client/README.md).

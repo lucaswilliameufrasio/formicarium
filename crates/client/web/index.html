@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Formicarium · Atlas</title>
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<div class="wrap">
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">F</span>
+      <div><strong>Formicarium</strong><small>Atlas · F1 · cliente Bevy/WASM</small></div>
+    </div>
+    <span class="role-chip mono" id="role-chip">conectando…</span>
+    <div class="resources" id="resources" aria-label="Resumo do mundo"></div>
+    <span class="status" id="status-pill"><i></i><span>Conectando…</span></span>
+  </header>
+
+  <div id="banner" class="banner-host" aria-live="polite"></div>
+
+  <main class="layout">
+    <section class="map-card" aria-labelledby="mapTitle">
+      <div class="card-head">
+        <div><h2 id="mapTitle">Províncias de Aurélia</h2><p>Mapa superior · fronteiras explícitas · estado autoritativo</p></div>
+        <span class="tick-chip" id="version-chip">versão —</span>
+      </div>
+      <div class="map-box">
+        <div id="map-host" class="map-host" aria-label="Mapa de províncias"></div>
+        <div class="map-overlay" aria-label="Legenda">
+          <span><i class="legend-swatch north"></i>Norte</span>
+          <span><i class="legend-swatch south"></i>Sul</span>
+          <span><i class="legend-swatch east"></i>Leste</span>
+          <span><i class="legend-swatch fourth"></i>Oeste</span>
+          <span><i class="legend-swatch legal"></i>Vizinho legal</span>
+        </div>
+      </div>
+      <div class="map-foot">
+        <span id="map-foot">Aguardando o snapshot do servidor…</span>
+        <span id="event-note" class="event-note" role="status"></span>
+      </div>
+    </section>
+
+    <aside class="side">
+      <section class="inspector" aria-labelledby="inspectorTitle">
+        <div class="card-head"><div><h2 id="inspectorTitle">Inspetor</h2><p>Fixo durante a seleção</p></div><span class="tick-chip" id="region-chip">#—</span></div>
+        <div class="inspector-body" id="inspector"></div>
+      </section>
+      <section class="ledger-card" aria-labelledby="ledgerTitle">
+        <div class="ledger-head"><h3 id="ledgerTitle">Livro do reino</h3><small id="ledger-role">—</small></div>
+        <div class="ledger" id="ledger"></div>
+      </section>
+    </aside>
+  </main>
+
+  <footer class="references">
+    <b>F1 · Atlas · Opção A — Cartografia de comando.</b>
+    Paleta azul-ardósia dessaturada, acentos cobalto/âmbar, Barlow Semi Condensed + JetBrains Mono.
+    Referências observadas: <a href="https://stamen.com/stamens-dark-map-materials/">Stamen / CARTO Dark Matter</a> e <a href="https://vizucraft.itch.io/slate-strategy-ui-kit">Slate Strategy UI Kit</a>; nenhuma arte, paleta ou marca foi copiada.
+    Lógica e estado rodam em um App Bevy/ECS compilado para WASM; a projeção visual usa DOM/SVG acessível.
+  </footer>
+</div>
+<script type="module">
+if (location.protocol === 'file:') {
+  const banner = document.getElementById('banner');
+  if (banner) {
+    banner.innerHTML = '<div class="banner reconnecting" role="alert"><span>Esta página precisa de HTTP para carregar o cliente WASM e ligar ao servidor. Rode <code>python3 crates/client/web/serve.py</code> e abra http://127.0.0.1:8081/.</span></div>';
+  }
+} else {
+  import('./pkg/client.js').then(({ default: init }) => init()).catch((error) => {
+    const banner = document.getElementById('banner');
+    if (banner) {
+      banner.innerHTML = '<div class="banner reconnecting" role="alert"><span>Falha ao carregar o cliente WASM. Rode <code>./crates/client/web/build.sh</code> e sirva a pasta web/ por HTTP.</span></div>';
+    }
+    console.error(error);
+  });
+}
+</script>
+</body>
+</html>

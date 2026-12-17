@@ -2,7 +2,7 @@
 
 A Rust experiment in persistent civilization simulation. How quickly can players observe the consequences of a change in PostgreSQL when thousands of other regions are busy?
 
-The [simulation](crates/simulation/README.md) runs headlessly, independently of the database probe. The [Atlas view](docs/visual-directions.md), playable world, bots and multi-user tests are [roadmap items](https://github.com/lucaswilliameufrasio/formicarium/milestones). This repository is independent of [Kyber](https://github.com/reylosql/kyber). For five smaller TypeScript examples see [Kyber Toys](https://github.com/lucaswilliameufrasio/kyber-toys).
+The [simulation](crates/simulation/README.md) runs headlessly, independently of the database probe. The [Atlas view](docs/visual-directions.md) is now playable through the [Bevy/WASM browser client](crates/client/README.md), with bots and multi-user session tests in the server and client crates. This repository is independent of [Kyber](https://github.com/reylosql/kyber). For five smaller TypeScript examples see [Kyber Toys](https://github.com/lucaswilliameufrasio/kyber-toys).
 
 The [Rust live query client](crates/kyber-client/README.md) handles keyed snapshots, ordered edits, digest checks and worker recovery. The original latency probe still uses its own single-row protocol path so those measurements remain comparable.
 
@@ -33,8 +33,33 @@ mise x -- cargo run --locked -p server -- --addr 127.0.0.1:8080 --bots --bot-int
 ```
 
 WebSocket endpoints: `/ws?role=player&id=1`, `/ws?role=player&id=2` and `/ws?role=spectator`.
-The server is in-memory (restart resets the world), uses query-parameter demo identities and
-is not yet the Bevy/Atlas browser client. The standalone settlement economy is tested with:
+The server is in-memory (restart resets the world), uses query-parameter demo identities
+and serves the playable browser client below.
+
+## Run the playable Atlas browser client
+
+The [client](crates/client/README.md) is a Bevy 0.20.1 `App`/ECS compiled to
+`wasm32-unknown-unknown` and projected into accessible DOM/SVG (Bevy's wgpu renderer is
+not linked). It uses the owner-selected **Option A · Cartografia de comando** finish:
+dark slate/navy map, cobalt/amber accents, Barlow Semi Condensed and JetBrains Mono.
+
+```sh
+mise x -- rustup target add wasm32-unknown-unknown
+./crates/client/web/build.sh
+mise x -- cargo run --locked -p server -- --addr 127.0.0.1:8080
+python3 crates/client/web/serve.py --host 127.0.0.1 --port 8081
+```
+
+Open <http://127.0.0.1:8081/?role=player&id=1>,
+<http://127.0.0.1:8081/?role=player&id=2> and
+<http://127.0.0.1:8081/?role=spectator> in separate tabs. The client loads the live map,
+inspects regions, submits expansion claims, displays server rejections, dims stale state
+and reconnects after a dropped socket. See the [client README](crates/client/README.md)
+for build prerequisites, architecture boundary, observed verification output and limits.
+
+![Formicarium Atlas client](docs/media/atlas-desktop.png)
+
+The standalone settlement economy is tested with:
 
 ```sh
 mise x -- cargo test --locked -p settlement
