@@ -1,6 +1,6 @@
 use std::process;
 
-use server::{PlayerConfig, SessionConfig, serve};
+use server::{PlayerConfig, SessionConfig, application};
 use tokio::net::TcpListener;
 
 fn next_value(args: &mut impl Iterator<Item = String>, flag: &str) -> Result<String, String> {
@@ -8,7 +8,8 @@ fn next_value(args: &mut impl Iterator<Item = String>, flag: &str) -> Result<Str
         .ok_or_else(|| format!("{flag} requires a value"))
 }
 
-fn parse_args() -> Result<(String, SessionConfig), String> {
+fn parse_args() -> Result<(String, SessionConfig, bool), String> {
+    let mut demo = false;
     let mut addr = "127.0.0.1:8080".to_string();
     let mut config = SessionConfig::default();
     let mut bots = false;
@@ -19,9 +20,17 @@ fn parse_args() -> Result<(String, SessionConfig), String> {
             "-h" | "--help" => {
                 println!(
                     "formicarium-server [--addr HOST:PORT] [--seed N] [--regions N] [--bots] [--bot-interval-ms N]\n\
-                     WebSocket: /ws?role=player&id=1, /ws?role=player&id=2 or /ws?role=spectator"
+                     [--demo] [--tick-interval-ms N] (default: invite-only)"
                 );
                 process::exit(0);
+            }
+            "--demo" => demo = true,
+            "--tick-interval-ms" => {
+                config.tick_interval_ms = Some(
+                    next_value(&mut args, &arg)?
+                        .parse()
+                        .map_err(|_| "invalid tick interval")?,
+                )
             }
             "--addr" => addr = next_value(&mut args, &arg)?,
             "--seed" => {
@@ -68,12 +77,12 @@ fn parse_args() -> Result<(String, SessionConfig), String> {
         ];
         config.bot_interval_ms = Some(bot_interval_ms.unwrap_or(250));
     }
-    Ok((addr, config))
+    Ok((addr, config, demo))
 }
 
 #[tokio::main]
 async fn main() {
-    let (addr, config) = match parse_args() {
+    let (addr, config, demo) = match parse_args() {
         Ok(value) => value,
         Err(error) => {
             eprintln!("formicarium-server: {error}");
@@ -90,8 +99,19 @@ async fn main() {
     let local = listener
         .local_addr()
         .unwrap_or_else(|_| addr.parse().unwrap());
-    println!("listening on ws://{local}/ws?role=player&id=1");
-    if let Err(error) = serve(listener, config).await {
+    if demo && !local.ip().is_loopback() {
+        eprintln!("demo requires loopback");
+        process::exit(2);
+    }
+    let url = std::env::var("FORMICARIUM_DATABASE_URL").ok();
+    let app = application(config, demo, url.as_deref())
+        .await
+        .unwrap_or_else(|e| {
+            eprintln!("{e}");
+            process::exit(1)
+        });
+    println!("listening on {local}");
+    if let Err(error) = axum::serve(listener, app).await {
         eprintln!("formicarium-server: {error}");
         process::exit(1);
     }

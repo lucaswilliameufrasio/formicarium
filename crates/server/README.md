@@ -7,14 +7,14 @@ player commands, serializes conflicting claims, and sends role-specific views.
 ## Run
 
 ```sh
-mise x -- cargo run --locked -p server -- --addr 127.0.0.1:8080
+mise x -- cargo run --locked -p server -- --demo --addr 127.0.0.1:8080
 # defaults: seed 2026, 8x8 grid, 16 contiguous regions, players 1 and 2
 
 # enable deterministic bots 3 and 4 that act even with no human connected
-mise x -- cargo run --locked -p server -- --bots --bot-interval-ms 250
+mise x -- cargo run --locked -p server -- --demo --bots --bot-interval-ms 250
 ```
 
-Endpoints:
+Demo endpoints:
 
 - `GET /health` — `{"status":"ok"}`
 - `GET /` — service/protocol summary
@@ -25,6 +25,91 @@ Endpoints:
 Unknown players are rejected with HTTP 403 before the WebSocket upgrade; malformed
 roles or missing player ids return HTTP 400. This is a local demo authentication
 model (query parameters), not production authentication or TLS termination.
+
+## Invite-only rooms (default)
+
+Run `mise x -- cargo run --locked -p server -- --tick-interval-ms 2000`.
+Open the Atlas lobby (`?lobby`) on the static server. The lobby API accepts
+JSON. Room names are public; creation is open. A room name is 1–48 ASCII
+letters, digits, underscores or hyphens. The server holds up to 64 rooms.
+
+1. `GET /rooms` lists names. `POST /rooms` with `{"room":"delta"}` returns
+   `room` and a secret `host` capability. Save it privately. Only this host
+   can issue or revoke access. A lost host secret cannot be recovered in the UI.
+2. `POST /invite` with `room`, `host` and `player` (1, 2 or null for spectator)
+   returns a single-use `invite` valid for ten minutes. Share privately. The host
+   can grant multiple sessions for the same player. Each room supports up to
+   256 live invitations and sessions combined.
+3. `POST /join` with `invite` consumes it and returns `room` and `token`.
+   Upgrade `/ws?room=delta` with protocols `["atlas", token]`. Only `atlas`
+   is echoed. Omit role/id. Reuse the token for reconnects within one hour.
+   These are random 256-bit opaque credentials. The server stores SHA-256
+   digests and looks up the authorized role and room on each upgrade.
+4. `POST /revoke` with `room` and `host` invalidates all outstanding invitations
+   and sessions for that room. Issue fresh invitations to restore access.
+   Revocation and expiry are checked on inbound commands and every 500 ms.
+   An invalid invitation/token returns 401; a wrong host, disallowed Origin
+   or attempt to override a token's role returns 403.
+
+`--demo` permits impersonation by query parameter **in all rooms** on loopback.
+Use a separate disposable database for demos. Never forward demo traffic.
+`FORMICARIUM_ORIGINS` is a comma-separated exact browser origin allowlist
+(defaults: `http://127.0.0.1:8081`, `http://127.0.0.1:8082`, `http://localhost:8081`).
+Non-browser clients may omit Origin. Defaults: `FORMICARIUM_FRAME_BYTES=16384`
+for both frames and messages, `FORMICARIUM_RATE=100` inbound frames per
+connection per one-second window, `FORMICARIUM_CONNECTIONS=512` global
+upgrades. Exceeding the inbound limits disconnects the socket. There are at
+most 1024 pending proposals per room. `GET /metrics` requires a Bearer token
+matching `FORMICARIUM_METRICS_TOKEN` outside demo mode; unset denies access.
+Restart to rotate this token. `atlas_world_version` sums versions across rooms;
+commit and tick times are cumulative microseconds paired with counts.
+
+Keep the listener private. For a trusted deployment, terminate HTTPS/WSS at a
+reverse proxy, preserve Origin and WebSocket upgrade/subprotocol headers,
+disable header/body logging, limit request rates, protect room creation and
+metrics, and configure the browser origin explicitly. There is no built-in TLS,
+account recovery, room deletion or per-IP admission control.
+
+## PostgreSQL 19 and restart
+
+Without `FORMICARIUM_DATABASE_URL` worlds and grants live in memory only.
+Use a dedicated local database, separate from the benchmark database:
+
+```sh
+docker compose up -d --wait db
+docker compose exec -T db createdb -U postgres atlas
+env FORMICARIUM_DATABASE_URL=postgres://postgres:local-demo@127.0.0.1:55481/atlas \
+  mise x -- cargo run --locked -p server -- --tick-interval-ms 2000
+```
+
+Create the database once. Repeat only the final command to resume. The
+connection uses PostgreSQL's plaintext local transport. On startup the server
+acquires a database advisory lock, applies `migrations/001_rooms.sql` idempotently,
+and replays every room before starting its timers. Run one server per database.
+Each accepted command, tick or bot batch updates the version and audit and
+appends its events in a single SQL statement guarded by the previous version.
+The ordered owner vector has one slot per region. Recovery regenerates the world
+from the original config, replays the journal, and compares ownership, world
+checksum, balances, proposal IDs, tick and all realm economies with the audit.
+Configuration changes (including intervals), gaps and mismatches stop startup.
+Slow-reader counters are process-local. A failed commit stops the affected actor
+before broadcast; restart the process after restoring database availability.
+An interrupted connection may lose the confirmation of a committed command:
+reconnect and inspect the snapshot before retrying. There is no automatic
+failover, journal compaction or offline tick catch-up. Kyber remains a lab
+dependency; room commits use PostgreSQL directly.
+
+## Economy
+
+`--tick-interval-ms N` enables one deterministic step per timer event (off
+by default). `SessionHandle::economy_tick()` advances explicitly. One settlement
+per player or bot in config order shares the room seed. Food supports population.
+`{"type":"command","action":"upgrade"}` spends 10 wood to add one level;
+each level adds one food after each subsequent settlement step. Territory costs
+and transfers still use treasury. `tick` and `upgrade` events are public;
+`private.economy` contains only the recipient's population, food, wood and level.
+The journal records tick numbers and upgrades to reproduce flows without
+retaining the entire settlement ledger in RAM.
 
 ## Protocol
 
@@ -136,7 +221,7 @@ WebSocket writer also has a 2-second send timeout.
 Reconnect by opening a new WebSocket with the same role. The server always answers
 with a fresh authoritative `snapshot` at the current version; replacing local state
 with that snapshot converges to the same ownership and private stockpile as a fresh
-observer. The server keeps no durable history: restarting it resets the world.
+observer. In memory mode a restart resets the world.
 
 ## Tests
 
@@ -144,6 +229,14 @@ observer. The server keeps no durable history: restarting it resets the world.
 mise x -- cargo test -p server --locked
 mise x -- cargo clippy -p server --all-targets --locked -- -D warnings
 mise x -- cargo fmt -p server -- --check
+mise x -- cargo build --release --locked -p server
+uv run crates/server/tests/journeys.py
+# Optional: use a disposable database created once for the tests.
+docker compose exec -T db createdb -U postgres atlas_tests
+env FORMICARIUM_TEST_DATABASE_URL=postgres://postgres:local-demo@127.0.0.1:55481/atlas_tests \
+  mise x -- cargo test -p server --lib --locked -- --ignored
+env FORMICARIUM_TEST_DATABASE_URL=postgres://postgres:local-demo@127.0.0.1:55481/atlas_tests \
+  uv run crates/server/tests/journeys.py
 ```
 
 `tests/ws.rs` runs real WebSocket clients against an ephemeral server and covers:
@@ -162,14 +255,10 @@ session with ownership, proposal and stockpile conservation invariants.
 
 ## Limits
 
-- Single-process, in-memory authoritative session; no persistence across server
-  restarts, external authentication provider, TLS or per-IP rate limiting. The playable
-  browser client is in [`crates/client`](../client/README.md).
+- Single-process authoritative rooms. The playable browser client is in
+  [`crates/client`](../client/README.md).
 - Regions use `territory`'s deterministic graph; resource yields are public while the
   stockpile ledger is private per player. Bots are simple deterministic actors, not
   strategic players.
-- The standalone `settlement` crate models autonomous production/consumption; this
-  server currently uses its own stockpile ledger for claims, transfers and bots and
-  does not yet tick `settlement` inside a session.
 - This crate covers roadmap issues #5 and #7's server-side acceptance; the playable
   Bevy/Atlas client (#6) lives in [`crates/client`](../client/README.md).

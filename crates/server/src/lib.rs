@@ -21,18 +21,23 @@ use territory::{ClaimError, World};
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot};
 
+mod lobby;
+mod store;
+pub use lobby::application;
+use store::Store;
+
 pub const PROTOCOL_VERSION: u8 = 1;
 const COMMAND_QUEUE_CAPACITY: usize = 1024;
 const MAX_REQUEST_ID_CHARS: usize = 64;
 const WRITER_SEND_TIMEOUT: Duration = Duration::from_secs(2);
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlayerConfig {
     pub id: u32,
     pub stockpile: i64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionConfig {
     pub width: u32,
     pub height: u32,
@@ -42,6 +47,7 @@ pub struct SessionConfig {
     pub bots: Vec<PlayerConfig>,
     pub bot_interval_ms: Option<u64>,
     pub outbound_queue: usize,
+    pub tick_interval_ms: Option<u64>,
 }
 
 impl Default for SessionConfig {
@@ -64,6 +70,7 @@ impl Default for SessionConfig {
             bots: Vec::new(),
             bot_interval_ms: None,
             outbound_queue: 8,
+            tick_interval_ms: None,
         }
     }
 }
@@ -76,7 +83,7 @@ impl SessionConfig {
         if self.outbound_queue == 0 {
             return Err("outbound_queue must be at least 1".to_string());
         }
-        if self.bot_interval_ms == Some(0) {
+        if self.tick_interval_ms == Some(0) || self.bot_interval_ms == Some(0) {
             return Err("bot_interval_ms must be positive".to_string());
         }
         let mut seen = std::collections::HashSet::new();
@@ -126,7 +133,15 @@ pub struct RegionView {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct EconomyView {
+    pub population: u64,
+    pub food: i64,
+    pub wood: i64,
+    pub level: u64,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PrivateView {
+    pub economy: EconomyView,
     pub stockpile: i64,
 }
 
@@ -141,6 +156,13 @@ pub struct ProposalView {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Event {
+    Tick {
+        tick: u64,
+    },
+    Upgrade {
+        player: u32,
+        level: u64,
+    },
     Claim {
         player: u32,
         region: u32,
@@ -219,6 +241,9 @@ pub struct SessionStats {
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SessionAudit {
+    pub tick: u64,
+    pub economy: BTreeMap<u32, EconomyView>,
+    pub next_proposal_id: u64,
     pub version: u64,
     pub owners: Vec<Option<u32>>,
     pub stockpiles: BTreeMap<u32, i64>,
@@ -254,6 +279,7 @@ enum SessionCommand {
     Stats {
         reply: oneshot::Sender<SessionStats>,
     },
+    Economy(Option<oneshot::Sender<()>>),
     BotTick {
         reply: Option<oneshot::Sender<()>>,
     },
@@ -289,6 +315,11 @@ impl Proposal {
 type CommandError = (String, String);
 
 struct SessionState {
+    economy: settlement::State,
+    realms: BTreeMap<u32, usize>,
+    levels: Vec<u64>,
+    pending: Vec<(Event, Vec<u32>)>,
+    metrics: Arc<lobby::Metrics>,
     config: SessionConfig,
     world: World,
     stockpiles: HashMap<u32, i64>,
@@ -313,7 +344,25 @@ impl SessionState {
             .collect();
         let mut bot_ids: Vec<u32> = config.bots.iter().map(|bot| bot.id).collect();
         bot_ids.sort_unstable();
+        let realms: BTreeMap<_, _> = config
+            .players
+            .iter()
+            .chain(&config.bots)
+            .enumerate()
+            .map(|(i, p)| (p.id, i))
+            .collect();
+        let economy = settlement::State::new(settlement::Config {
+            seed: config.seed,
+            settlement_count: realms.len() as u32,
+            ..Default::default()
+        })
+        .map_err(|e| e.to_string())?;
         Ok(Self {
+            levels: vec![0; realms.len()],
+            realms,
+            economy,
+            pending: vec![],
+            metrics: Default::default(),
             config,
             world,
             stockpiles,
@@ -348,13 +397,75 @@ impl SessionState {
             .collect()
     }
 
+    fn view(&self, player: u32) -> EconomyView {
+        let i = self.realms[&player];
+        let s = &self.economy.settlements[i];
+        EconomyView {
+            population: s.population,
+            food: s.stocks[0],
+            wood: s.stocks[1],
+            level: self.levels[i],
+        }
+    }
+    fn upgrade(&mut self, player: u32) -> Result<Event, CommandError> {
+        let i = self.realms[&player];
+        self.economy
+            .apply_flows(
+                self.economy.tick,
+                &[settlement::Flow {
+                    settlement: i as u32,
+                    resource: settlement::Resource::Wood,
+                    kind: settlement::LedgerKind::Consumption,
+                    delta: -10,
+                }],
+            )
+            .map_err(|_| {
+                (
+                    "insufficient_resources".into(),
+                    "upgrade costs 10 wood".into(),
+                )
+            })?;
+        self.economy.ledger.clear();
+        self.levels[i] += 1;
+        Ok(Event::Upgrade {
+            player,
+            level: self.levels[i],
+        })
+    }
+    fn step(&mut self) -> Result<Event, String> {
+        let mut next = self.economy.clone();
+        next.step().map_err(|e| e.to_string())?;
+        let flows: Vec<_> = self
+            .levels
+            .iter()
+            .enumerate()
+            .map(|(i, level)| settlement::Flow {
+                settlement: i as u32,
+                resource: settlement::Resource::Food,
+                kind: settlement::LedgerKind::Production,
+                delta: *level as i64,
+            })
+            .collect();
+        next.apply_flows(next.tick, &flows)
+            .map_err(|e| e.to_string())?;
+        // The room journal replays ticks and upgrades; retain only current balances.
+        next.ledger.clear();
+        self.economy = next;
+        Ok(Event::Tick {
+            tick: self.economy.tick,
+        })
+    }
     fn private_for(&self, role: ClientRole) -> Option<PrivateView> {
         match role {
-            ClientRole::Player(player) => self
-                .stockpiles
-                .get(&player)
-                .copied()
-                .map(|stockpile| PrivateView { stockpile }),
+            ClientRole::Player(player) => {
+                self.stockpiles
+                    .get(&player)
+                    .copied()
+                    .map(|stockpile| PrivateView {
+                        stockpile,
+                        economy: self.view(player),
+                    })
+            }
             ClientRole::Spectator => None,
         }
     }
@@ -380,6 +491,7 @@ impl SessionState {
             Ok(()) => true,
             Err(mpsc::error::TrySendError::Full(_)) => {
                 self.clients.remove(&client_id);
+                self.metrics.add("evictions_total", 1);
                 self.slow_evictions = self.slow_evictions.saturating_add(1);
                 false
             }
@@ -397,6 +509,7 @@ impl SessionState {
         code: &str,
         message: impl Into<String>,
     ) {
+        self.metrics.reject(code);
         let message = ServerMessage::Error {
             protocol: PROTOCOL_VERSION,
             request_id,
@@ -430,7 +543,10 @@ impl SessionState {
 
     fn commit_event(&mut self, event: Event, affected: &[u32]) {
         self.version = self.version.saturating_add(1);
-        let version = self.version;
+        self.pending.push((event, affected.to_vec()));
+    }
+    fn broadcast(&mut self, version: u64, event: Event, affected: &[u32]) {
+        self.metrics.add("fanout_total", self.clients.len() as u64);
         let client_ids: Vec<u64> = self.clients.keys().copied().collect();
         for id in client_ids {
             let role = self.clients.get(&id).map(|client| client.role);
@@ -439,7 +555,10 @@ impl SessionState {
                     .stockpiles
                     .get(&player)
                     .copied()
-                    .map(|stockpile| PrivateView { stockpile }),
+                    .map(|stockpile| PrivateView {
+                        stockpile,
+                        economy: self.view(player),
+                    }),
                 _ => None,
             };
             let message = ServerMessage::Update {
@@ -520,6 +639,9 @@ impl SessionState {
                 format!("player {from} has {from_stockpile}, cannot offer {amount}"),
             ));
         }
+        if self.pending_proposals.len() >= 1024 {
+            return Err(("capacity".into(), "too many proposals".into()));
+        }
         let proposal_id = self.next_proposal_id;
         self.next_proposal_id = self.next_proposal_id.saturating_add(1);
         self.pending_proposals.insert(
@@ -563,12 +685,15 @@ impl SessionState {
             return Err((
                 "insufficient_resources".to_string(),
                 format!(
-                    "player {} has {from_stockpile}, cannot transfer {}",
+                    "player {} cannot transfer {}",
                     proposal.from, proposal.amount
                 ),
             ));
         }
         let to_stockpile = self.stockpiles.get(&proposal.to).copied().unwrap_or(0);
+        if to_stockpile.checked_add(proposal.amount).is_none() {
+            return Err(("invalid_amount".into(), "balance overflow".into()));
+        }
         self.stockpiles
             .insert(proposal.from, from_stockpile - proposal.amount);
         self.stockpiles
@@ -706,6 +831,7 @@ impl SessionState {
             }
         };
         let result: Result<(Event, Vec<u32>), CommandError> = match action.as_str() {
+            "upgrade" => self.upgrade(player).map(|e| (e, vec![player])),
             "claim" => {
                 let Some(region) = region else {
                     self.send_error(
@@ -786,6 +912,9 @@ impl SessionState {
 
     fn audit(&self) -> SessionAudit {
         SessionAudit {
+            tick: self.economy.tick,
+            economy: self.realms.keys().map(|&id| (id, self.view(id))).collect(),
+            next_proposal_id: self.next_proposal_id,
             version: self.version,
             owners: self.world.owners().to_vec(),
             stockpiles: self
@@ -801,13 +930,31 @@ impl SessionState {
 }
 
 pub fn spawn_session(config: SessionConfig) -> Result<SessionHandle, String> {
-    let bot_interval = config.bot_interval_ms;
-    let state = SessionState::new(config)?;
+    start(SessionState::new(config)?, None)
+}
+fn start(state: SessionState, store: Option<Store>) -> Result<SessionHandle, String> {
+    let bot_interval = state.config.bot_interval_ms;
+    let tick_interval = state.config.tick_interval_ms;
+    state.metrics.add("world_version", state.version);
     let (commands, mut receiver) = mpsc::channel(COMMAND_QUEUE_CAPACITY);
     tokio::spawn(async move {
         let mut state = state;
         while let Some(command) = receiver.recv().await {
+            let mut done = None;
+            let human = matches!(command, SessionCommand::Client { .. });
             match command {
+                SessionCommand::Economy(reply) => {
+                    let start = std::time::Instant::now();
+                    let Ok(event) = state.step() else { break };
+                    let ids: Vec<_> = state.realms.keys().copied().collect();
+                    state.commit_event(event, &ids);
+                    state.metrics.add(
+                        "tick_microseconds_total",
+                        start.elapsed().as_micros() as u64,
+                    );
+                    state.metrics.add("ticks_total", 1);
+                    done = reply;
+                }
                 SessionCommand::Register {
                     client_id,
                     role,
@@ -833,28 +980,58 @@ pub fn spawn_session(config: SessionConfig) -> Result<SessionHandle, String> {
                 }
                 SessionCommand::BotTick { reply } => {
                     state.bot_tick();
-                    if let Some(reply) = reply {
-                        let _ = reply.send(());
-                    }
+                    done = reply;
                 }
                 SessionCommand::Audit { reply } => {
                     let _ = reply.send(state.audit());
                 }
             }
+            if !state.pending.is_empty() {
+                let mut version = state.version - state.pending.len() as u64;
+                if let Some(store) = &store {
+                    let now = std::time::Instant::now();
+                    if let Err(err) = store.commit(&state, version).await {
+                        eprintln!("room stopped before broadcast: {err}");
+                        break;
+                    }
+                    state.metrics.add(
+                        "commit_microseconds_total",
+                        now.elapsed().as_micros() as u64,
+                    );
+                    state.metrics.add("commits_total", 1);
+                }
+                if human {
+                    state.metrics.add("accepted_total", 1);
+                }
+                for (event, affected) in std::mem::take(&mut state.pending) {
+                    version += 1;
+                    state.metrics.add("world_version", 1);
+                    state.broadcast(version, event, &affected);
+                }
+            }
+            if let Some(reply) = done {
+                let _ = reply.send(());
+            }
         }
     });
-    if let Some(ms) = bot_interval {
+    for (interval, economic) in [(bot_interval, false), (tick_interval, true)] {
+        let Some(ms) = interval else { continue };
         let weak = commands.downgrade();
         tokio::spawn(async move {
             let mut ticker = tokio::time::interval(Duration::from_millis(ms));
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            ticker.tick().await;
             loop {
                 ticker.tick().await;
                 let Some(sender) = weak.upgrade() else {
                     break;
                 };
                 if sender
-                    .send(SessionCommand::BotTick { reply: None })
+                    .send(if economic {
+                        SessionCommand::Economy(None)
+                    } else {
+                        SessionCommand::BotTick { reply: None }
+                    })
                     .await
                     .is_err()
                 {
@@ -867,6 +1044,14 @@ pub fn spawn_session(config: SessionConfig) -> Result<SessionHandle, String> {
 }
 
 impl SessionHandle {
+    pub async fn economy_tick(&self) -> Result<(), String> {
+        let (tx, rx) = oneshot::channel();
+        self.commands
+            .send(SessionCommand::Economy(Some(tx)))
+            .await
+            .map_err(|_| "room stopped")?;
+        rx.await.map_err(|_| "room stopped".into())
+    }
     pub async fn register(
         &self,
         client_id: u64,
@@ -954,15 +1139,9 @@ impl SessionHandle {
     }
 }
 
-#[derive(Clone)]
-struct AppState {
-    session: SessionHandle,
-    config: SessionConfig,
-    next_client_id: Arc<AtomicU64>,
-}
-
 #[derive(Debug, Deserialize)]
 struct ConnectQuery {
+    room: Option<String>,
     role: Option<String>,
     id: Option<u32>,
 }
@@ -1000,20 +1179,7 @@ async fn health() -> Json<serde_json::Value> {
     Json(serde_json::json!({"status": "ok"}))
 }
 
-async fn ws_handler(
-    ws: WebSocketUpgrade,
-    Query(query): Query<ConnectQuery>,
-    State(state): State<AppState>,
-) -> Response {
-    match parse_role(&query, &state.config) {
-        Ok(role) => ws.on_upgrade(move |socket| handle_socket(socket, state, role)),
-        Err((status, message)) => {
-            (status, Json(serde_json::json!({"error": message}))).into_response()
-        }
-    }
-}
-
-async fn handle_socket(socket: WebSocket, state: AppState, role: ClientRole) {
+async fn handle_socket(socket: WebSocket, state: lobby::SocketState, role: ClientRole) {
     let (mut sink, mut stream) = socket.split();
     let capacity = state.config.outbound_queue.max(1);
     let (outbound_tx, mut outbound_rx) = mpsc::channel::<ServerMessage>(capacity);
@@ -1042,7 +1208,26 @@ async fn handle_socket(socket: WebSocket, state: AppState, role: ClientRole) {
         let _ = sink.close().await;
     });
 
-    while let Some(frame) = stream.next().await {
+    let mut window = std::time::Instant::now();
+    let mut count = 0;
+    let mut check = tokio::time::interval(Duration::from_millis(500));
+    loop {
+        let frame = tokio::select! {
+            _=check.tick()=>{if writer.is_finished() || !state.valid(){break;}continue;},
+            frame=stream.next()=>match frame {Some(frame)=>frame,None=>break},
+        };
+        if !state.valid() {
+            break;
+        }
+        if window.elapsed() >= Duration::from_secs(1) {
+            window = std::time::Instant::now();
+            count = 0;
+        }
+        count += 1;
+        if count > state.rate {
+            state.metrics.reject("rate_limit");
+            break;
+        }
         match frame {
             Ok(Message::Text(text)) => match serde_json::from_str::<ClientMessage>(text.as_str()) {
                 Ok(message) => {
@@ -1094,20 +1279,18 @@ async fn handle_socket(socket: WebSocket, state: AppState, role: ClientRole) {
     let _ = writer.await;
 }
 
-pub fn router(session: SessionHandle, config: SessionConfig) -> Router {
-    let state = AppState {
-        session,
-        config,
-        next_client_id: Arc::new(AtomicU64::new(1)),
-    };
-    Router::new()
-        .route("/", get(index))
-        .route("/health", get(health))
-        .route("/ws", get(ws_handler))
-        .with_state(state)
+fn router(session: SessionHandle, config: SessionConfig) -> Router {
+    lobby::local(session, config)
 }
-
 pub async fn serve(listener: TcpListener, config: SessionConfig) -> Result<(), String> {
+    if !listener
+        .local_addr()
+        .map_err(|e| e.to_string())?
+        .ip()
+        .is_loopback()
+    {
+        return Err("test/demo listener requires loopback".into());
+    }
     let session = spawn_session(config.clone())?;
     let app = router(session, config);
     axum::serve(listener, app)

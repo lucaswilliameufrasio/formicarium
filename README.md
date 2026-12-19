@@ -27,14 +27,16 @@ bounds slow-reader queues, supports reconnect snapshots and includes determinist
 atomic transfer proposals. Its HTTP/WebSocket protocol is documented in the crate README.
 
 ```sh
-mise x -- cargo run --locked -p server -- --addr 127.0.0.1:8080
+mise x -- cargo run --locked -p server -- --demo --addr 127.0.0.1:8080
 # bots act even with no human connected:
-mise x -- cargo run --locked -p server -- --addr 127.0.0.1:8080 --bots --bot-interval-ms 250
+mise x -- cargo run --locked -p server -- --demo --addr 127.0.0.1:8080 --bots --bot-interval-ms 250
 ```
 
 WebSocket endpoints: `/ws?role=player&id=1`, `/ws?role=player&id=2` and `/ws?role=spectator`.
-The server is in-memory (restart resets the world), uses query-parameter demo identities
-and serves the playable browser client below.
+These identities require `--demo` on loopback. For private rooms omit `--demo`,
+open the [lobby](http://127.0.0.1:8081/?lobby), and issue individual invitations.
+See [durable rooms](crates/server/README.md) for PostgreSQL 19 recovery,
+`--tick-interval-ms`, limits and metrics. The static client runs separately.
 
 ## Run the playable Atlas browser client
 
@@ -46,7 +48,7 @@ dark slate/navy map, cobalt/amber accents, Barlow Semi Condensed and JetBrains M
 ```sh
 mise x -- rustup target add wasm32-unknown-unknown
 ./crates/client/web/build.sh
-mise x -- cargo run --locked -p server -- --addr 127.0.0.1:8080
+mise x -- cargo run --locked -p server -- --demo --addr 127.0.0.1:8080
 python3 crates/client/web/serve.py --host 127.0.0.1 --port 8081
 ```
 

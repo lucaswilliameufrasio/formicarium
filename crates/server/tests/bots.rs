@@ -143,10 +143,7 @@ async fn proposals_validate_and_transfer_atomically() {
             "amount": 100
         })
     );
-    assert_eq!(
-        accepted_private,
-        Some(server::PrivateView { stockpile: 4600 })
-    );
+    assert_eq!(accepted_private.unwrap().stockpile, 4600);
     let audit = session.audit().await.unwrap();
     assert_eq!(audit.stockpiles[&1], 4900);
     assert_eq!(audit.stockpiles[&2], 4600);

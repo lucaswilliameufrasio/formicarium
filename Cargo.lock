@@ -1655,10 +1655,14 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "futures-util",
+ "getrandom 0.4.4",
  "serde",
  "serde_json",
+ "settlement",
+ "sha2",
  "territory",
  "tokio",
+ "tokio-postgres",
  "tokio-tungstenite",
 ]
 

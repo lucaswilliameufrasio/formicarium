@@ -60,6 +60,11 @@ mise x -- cargo clippy -p settlement --all-targets --locked -- -D warnings
 
 ## Limits
 
+The [room server](../server/README.md#economy) maps each player and bot to a
+settlement in configuration order. Its journal records ticks and wood upgrades,
+including the extra food produced by upgrades. Use room replay for these mixed
+histories; the standalone `Log` covers autonomous settlement steps only.
+
 - Single-process, single-threaded, std-only library; no persistence beyond the
   canonical text formats, no networking and no async.
 - Integer arithmetic only. Overflow, unknown settlements, invalid flow signs
