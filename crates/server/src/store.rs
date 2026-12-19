@@ -1,5 +1,5 @@
 use super::*;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::AtomicU8;
 use tokio_postgres::{Client as Pg, NoTls};
 
 #[cfg(test)]
@@ -659,6 +659,66 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "requires isolated FORMICARIUM_TEST_DATABASE_URL"]
+    async fn pool_spreads_rooms_and_keeps_a_single_owner() {
+        let _guard = PG.lock().await;
+        let name = format!("pool_{}", std::process::id());
+        let short = std::time::Duration::from_millis(600);
+        let (a, _) = open(&url(), Some(&name), 3, short).await.unwrap();
+        // Rooms rotate over distinct connections.
+        let picks: Vec<_> = (0..4).map(|_| a.pick()).collect();
+        assert!(!Arc::ptr_eq(&picks[0], &picks[1]) && !Arc::ptr_eq(&picks[1], &picks[2]));
+        assert!(Arc::ptr_eq(&picks[0], &picks[3]));
+        // Extra connections see the server's schema.
+        let tables: i64 = picks[1]
+            .query_one("SELECT count(*) FROM atlas_rooms", &[])
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(tables, 0);
+        // A live owner keeps a second server out.
+        assert!(open(&url(), Some(&name), 3, short).await.is_err());
+
+        // A stale extra connection of an earlier owner, simulated here by an
+        // admin session holding the shared pool lock, also keeps it out.
+        let (admin, connection) = tokio_postgres::connect(&url(), NoTls).await.unwrap();
+        tokio::spawn(connection);
+        let pool_key = lock_keys(Some(&name)).1;
+        admin
+            .execute(&format!("SELECT pg_advisory_lock_shared({pool_key})"), &[])
+            .await
+            .unwrap();
+        // Losing the primary connection closes this server's extra ones.
+        let pid: i32 = a
+            .primary()
+            .query_one("SELECT pg_backend_pid()", &[])
+            .await
+            .unwrap()
+            .get(0);
+        admin
+            .execute("SELECT pg_terminate_backend($1)", &[&pid])
+            .await
+            .unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert!(picks[1].query_one("SELECT 1", &[]).await.is_err());
+        assert!(picks[2].query_one("SELECT 1", &[]).await.is_err());
+        assert!(open(&url(), Some(&name), 3, short).await.is_err());
+        admin
+            .execute(
+                &format!("SELECT pg_advisory_unlock_shared({pool_key})"),
+                &[],
+            )
+            .await
+            .unwrap();
+        let (b, _) = open(&url(), Some(&name), 3, short).await.unwrap();
+        drop(b);
+        admin
+            .batch_execute(&format!("DROP SCHEMA {name} CASCADE"))
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires isolated FORMICARIUM_TEST_DATABASE_URL"]
     async fn schemas_isolate_worlds_in_one_database() {
         let _guard = PG.lock().await;
         let names = [
@@ -741,8 +801,10 @@ pub(super) struct Store {
     /// Versions of journal kept behind the older full checkpoint when
     /// compacting; `None` keeps the whole journal.
     pub journal_retain: Option<u64>,
-    /// Set while a compaction of this room runs, so they never overlap.
-    pub compacting: Arc<AtomicBool>,
+    /// Compaction state of this room: 0 idle, 1 running, 2 running with
+    /// another checkpoint written meanwhile. Runs never overlap, and a request
+    /// that arrives during a run makes it run again instead of being lost.
+    pub compacting: Arc<AtomicU8>,
 }
 
 /// Delete journal rows up to a cut, only while a full checkpoint at or after
@@ -795,46 +857,160 @@ fn valid_schema(name: &str) -> bool {
 /// Connect, take the ownership lock and migrate. With `schema`, the server
 /// keeps its tables in that schema (created if missing) and the lock covers
 /// only that schema, so several isolated worlds can share one database.
+/// Database connections per server unless FORMICARIUM_DATABASE_POOL says otherwise.
+pub(super) const DEFAULT_POOL: usize = 8;
+
+/// Connect, take the ownership lock and migrate, with a single connection.
+#[cfg(test)]
 pub(super) async fn connect(url: &str, schema: Option<&str>) -> Result<(Arc<Pg>, u64), String> {
-    if schema.is_some_and(|name| !valid_schema(name)) {
-        return Err("invalid FORMICARIUM_DATABASE_SCHEMA".into());
+    let (pool, runs) = open(url, schema, 1, lock_wait()).await?;
+    Ok((pool.primary(), runs))
+}
+
+/// How long startup waits for a previous owner's locks to go away.
+pub(super) fn lock_wait() -> std::time::Duration {
+    std::time::Duration::from_millis(
+        std::env::var("FORMICARIUM_LOCK_WAIT_MS")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(15_000),
+    )
+}
+
+/// Advisory lock keys: the primary connection holds `owner` exclusively; every
+/// extra pool connection holds `pool` shared.
+fn lock_keys(schema: Option<&str>) -> (String, String) {
+    match schema {
+        None => ("6420019".into(), "6420020".into()),
+        Some(name) => (
+            format!("hashtext('atlas:{name}')"),
+            format!("hashtext('atlas-pool:{name}')"),
+        ),
     }
-    let (db, connection) = tokio_postgres::connect(url, NoTls).await.map_err(error)?;
-    tokio::spawn(async move {
-        let _ = connection.await;
-    });
-    // After a crash, PostgreSQL may keep the previous backend (and its
-    // advisory lock) alive until it notices the dead client. Wait a bounded
-    // time instead of failing the restart; a live owner still blocks startup.
-    let wait_ms: u64 = std::env::var("FORMICARIUM_LOCK_WAIT_MS")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(15_000);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(wait_ms);
+}
+
+/// Retry `sql` (returning one boolean) until it is true or `deadline` passes.
+async fn acquire(db: &Pg, sql: &str, deadline: std::time::Instant) -> Result<(), String> {
     loop {
-        let locked = match schema {
-            None => {
-                db.query_one("SELECT pg_try_advisory_lock(6420019)", &[])
-                    .await
-            }
-            Some(name) => {
-                db.query_one(
-                    "SELECT pg_try_advisory_lock(hashtext('atlas:' || $1))",
-                    &[&name],
-                )
-                .await
-            }
-        }
-        .map_err(error)?
-        .get::<_, bool>(0);
-        if locked {
-            break;
+        if db
+            .query_one(sql, &[])
+            .await
+            .map_err(error)?
+            .get::<_, bool>(0)
+        {
+            return Ok(());
         }
         if std::time::Instant::now() >= deadline {
             return Err("another Atlas server owns this database".into());
         }
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     }
+}
+
+/// Database connections of one server. Each room is pinned to one connection,
+/// so its commits stay in order; different rooms commit in parallel instead of
+/// queueing on a single backend.
+pub(super) struct Pool {
+    conns: Vec<Arc<Pg>>,
+    next: std::sync::atomic::AtomicUsize,
+}
+
+impl Pool {
+    /// The connection holding the ownership lock.
+    pub fn primary(&self) -> Arc<Pg> {
+        self.conns[0].clone()
+    }
+
+    /// The connection for a new or restored room, in rotation.
+    pub fn pick(&self) -> Arc<Pg> {
+        let i = self.next.fetch_add(1, Ordering::Relaxed);
+        self.conns[i % self.conns.len()].clone()
+    }
+
+    pub fn len(&self) -> usize {
+        self.conns.len()
+    }
+}
+
+/// Open `size` connections, take ownership and migrate.
+///
+/// Ownership must cover every connection, not only the one holding the lock:
+/// otherwise a new server could start while an older server's extra
+/// connections still write. So the primary takes the owner lock, then waits
+/// until it can take the pool lock exclusively (no extra connection of an
+/// earlier owner is alive) and releases it; each extra connection then holds
+/// the pool lock shared. If the primary connection is lost, the extra
+/// connections are closed at once, so the server stops writing.
+pub(super) async fn open(
+    url: &str,
+    schema: Option<&str>,
+    size: usize,
+    wait: std::time::Duration,
+) -> Result<(Pool, u64), String> {
+    if schema.is_some_and(|name| !valid_schema(name)) {
+        return Err("invalid FORMICARIUM_DATABASE_SCHEMA".into());
+    }
+    let (owner, pool_key) = lock_keys(schema);
+    let extras: Arc<std::sync::Mutex<Option<Vec<tokio::task::AbortHandle>>>> =
+        Arc::new(std::sync::Mutex::new(Some(Vec::new())));
+    let (db, connection) = tokio_postgres::connect(url, NoTls).await.map_err(error)?;
+    let watched = extras.clone();
+    tokio::spawn(async move {
+        let _ = connection.await;
+        // `None` marks the primary as lost, so later extras are closed too.
+        for handle in watched.lock().unwrap().take().unwrap_or_default() {
+            handle.abort();
+        }
+    });
+    // After a crash, PostgreSQL may keep the previous backends (and their
+    // advisory locks) alive until it notices the dead client. Wait a bounded
+    // time instead of failing the restart; a live owner still blocks startup.
+    let deadline = std::time::Instant::now() + wait;
+    acquire(
+        &db,
+        &format!("SELECT pg_try_advisory_lock({owner})"),
+        deadline,
+    )
+    .await?;
+    acquire(
+        &db,
+        &format!("SELECT pg_try_advisory_lock({pool_key}) AND pg_advisory_unlock({pool_key})"),
+        deadline,
+    )
+    .await?;
+    let mut conns = vec![Arc::new(db)];
+    for _ in 1..size {
+        let (extra, connection) = tokio_postgres::connect(url, NoTls).await.map_err(error)?;
+        let task = tokio::spawn(async move {
+            let _ = connection.await;
+        });
+        match extras.lock().unwrap().as_mut() {
+            Some(handles) => handles.push(task.abort_handle()),
+            None => {
+                task.abort();
+                return Err("primary database connection lost".into());
+            }
+        }
+        let shared = extra
+            .query_one(
+                &format!("SELECT pg_try_advisory_lock_shared({pool_key})"),
+                &[],
+            )
+            .await
+            .map_err(error)?
+            .get::<_, bool>(0);
+        if !shared {
+            return Err("another Atlas server owns this database".into());
+        }
+        if let Some(name) = schema {
+            extra
+                .batch_execute(&format!("SET search_path TO {name}"))
+                .await
+                .map_err(error)?;
+        }
+        conns.push(Arc::new(extra));
+    }
+    let db = conns[0].clone();
     if let Some(name) = schema {
         db.batch_execute(&format!(
             "CREATE SCHEMA IF NOT EXISTS {name}; SET search_path TO {name}"
@@ -869,7 +1045,11 @@ pub(super) async fn connect(url: &str, schema: Option<&str>) -> Result<(Arc<Pg>,
         }
     }
     let runs:i64=db.query_one("INSERT INTO atlas_runs VALUES(true,1) ON CONFLICT(id) DO UPDATE SET starts=atlas_runs.starts+1 RETURNING starts",&[]).await.map_err(error)?.get(0);
-    Ok((Arc::new(db), (runs - 1) as u64))
+    let pool = Pool {
+        conns,
+        next: Default::default(),
+    };
+    Ok((pool, (runs - 1) as u64))
 }
 
 fn audit(state: &SessionState) -> String {
@@ -1316,23 +1496,32 @@ impl Store {
 
     /// Run `compact` in the background unless one is already running.
     pub fn spawn_compaction(&self, config: SessionConfig, metrics: Arc<lobby::Metrics>) {
-        if self.journal_retain.is_none() || self.compacting.swap(true, Ordering::AcqRel) {
-            return;
+        if self.journal_retain.is_none() || self.compacting.swap(2, Ordering::AcqRel) != 0 {
+            return; // a running compaction will run again
         }
         let store = self.clone();
         tokio::spawn(async move {
-            match store.compact(&config).await {
-                Ok(Compaction::Pruned(n)) => {
-                    metrics.add("compactions_total", 1);
-                    metrics.add("journal_pruned_events_total", n);
+            loop {
+                store.compacting.store(1, Ordering::Release);
+                match store.compact(&config).await {
+                    Ok(Compaction::Pruned(n)) => {
+                        metrics.add("compactions_total", 1);
+                        metrics.add("journal_pruned_events_total", n);
+                    }
+                    Ok(Compaction::Skipped) => {}
+                    Err(e) => {
+                        eprintln!("room {}: compaction refused: {e}", store.room);
+                        metrics.add("compaction_failures_total", 1);
+                    }
                 }
-                Ok(Compaction::Skipped) => {}
-                Err(e) => {
-                    eprintln!("room {}: compaction refused: {e}", store.room);
-                    metrics.add("compaction_failures_total", 1);
+                if store
+                    .compacting
+                    .compare_exchange(1, 0, Ordering::AcqRel, Ordering::Acquire)
+                    .is_ok()
+                {
+                    break;
                 }
             }
-            store.compacting.store(false, Ordering::Release);
         });
     }
 }

@@ -84,7 +84,7 @@ struct Room {
 #[derive(Clone)]
 struct Lobby {
     rooms: Arc<RwLock<BTreeMap<String, Room>>>,
-    db: Option<Arc<tokio_postgres::Client>>,
+    db: Option<Arc<store::Pool>>,
     config: SessionConfig,
     metrics: Arc<Metrics>,
     demo: bool,
@@ -155,8 +155,8 @@ async fn create(State(l): State<Lobby>, Json(Name { room }): Json<Name>) -> Api 
     };
     let mut state = SessionState::new(l.config).map_err(|_| StatusCode::BAD_REQUEST)?;
     state.metrics = l.metrics.clone();
-    let store = l.db.map(|db| Store {
-        db,
+    let store = l.db.map(|pool| Store {
+        db: pool.pick(),
         room: room.clone(),
         checkpoint_every: l.checkpoint_every,
         journal_retain: l.journal_retain,
@@ -388,6 +388,7 @@ impl Lobby {
             "checkpoints_rejected_total",
             "committed_events_total",
             "rooms",
+            "database_connections",
             "compactions_total",
             "compaction_failures_total",
             "journal_pruned_events_total",
@@ -526,18 +527,32 @@ pub async fn durable_application(
     }
     if let Some(url) = url {
         let schema = std::env::var("FORMICARIUM_DATABASE_SCHEMA").ok();
-        let (db, runs) = store::connect(url, schema.as_deref()).await?;
+        let size = match std::env::var("FORMICARIUM_DATABASE_POOL") {
+            Ok(value) => value
+                .parse::<usize>()
+                .ok()
+                .filter(|v| (1..=64).contains(v))
+                .ok_or("invalid FORMICARIUM_DATABASE_POOL")?,
+            Err(_) => store::DEFAULT_POOL,
+        };
+        let (pool, runs) = store::open(url, schema.as_deref(), size, store::lock_wait()).await?;
+        let pool = Arc::new(pool);
         l.metrics.add("restarts_total", runs);
-        l.db = Some(db.clone());
+        l.metrics.add("database_connections", pool.len() as u64);
+        l.db = Some(pool.clone());
         let mut restored = Vec::new();
-        for row in db
-            .query("SELECT session_id FROM atlas_rooms", &[])
+        for row in pool
+            .primary()
+            .query(
+                "SELECT session_id FROM atlas_rooms ORDER BY session_id",
+                &[],
+            )
             .await
             .map_err(|_| "room listing failed")?
         {
             let room: String = row.get(0);
             let store = Store {
-                db: db.clone(),
+                db: pool.pick(),
                 room: room.clone(),
                 checkpoint_every: l.checkpoint_every,
                 journal_retain: l.journal_retain,
