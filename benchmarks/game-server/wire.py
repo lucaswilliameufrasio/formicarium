@@ -198,14 +198,34 @@ class WebSocketConnection:
         *,
         timeout: float = 5.0,
         rcvbuf: int | None = None,
+        maxseg: int | None = None,
         extra_headers: dict[str, str] | None = None,
     ) -> "WebSocketConnection":
+        """`maxseg` advertises a small TCP MSS (set before connecting, as the
+        kernel requires). On loopback the peer sizes its send buffer from the
+        MSS, so a client that stops reading is backed by kilobytes of kernel
+        buffer instead of megabytes, the way a slow remote client would be."""
         parsed = parse_ws_url(url)
         ssl_context = ssl.create_default_context() if parsed.scheme == "wss" else None
-        reader, writer = await asyncio.wait_for(
-            asyncio.open_connection(parsed.host, parsed.port, ssl=ssl_context),
-            timeout=timeout,
-        )
+        if maxseg:
+            loop = asyncio.get_running_loop()
+            raw = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            try:
+                raw.setsockopt(socket.IPPROTO_TCP, socket.TCP_MAXSEG, int(maxseg))
+                if rcvbuf:
+                    raw.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, int(rcvbuf))
+                raw.setblocking(False)
+                await asyncio.wait_for(
+                    loop.sock_connect(raw, (parsed.host, parsed.port)), timeout=timeout
+                )
+            except BaseException:
+                raw.close()
+                raise
+            opened = asyncio.open_connection(sock=raw, ssl=ssl_context,
+                                             server_hostname=parsed.host if ssl_context else None)
+        else:
+            opened = asyncio.open_connection(parsed.host, parsed.port, ssl=ssl_context)
+        reader, writer = await asyncio.wait_for(opened, timeout=timeout)
         try:
             sock = writer.get_extra_info("socket")
             if sock is not None:
@@ -376,6 +396,15 @@ class WebSocketConnection:
                     return frame.payload.decode("utf-8")
                 raise WebSocketError("binary messages are not supported")
             raise WebSocketError(f"unexpected opcode {frame.opcode}")
+
+    def pause_reading(self) -> None:
+        """Stop pulling bytes from the socket. Without this the asyncio
+        transport keeps reading into its own buffer (about 128 KiB) even when
+        nobody calls recv, so a "stopped" reader is not stopped at TCP level."""
+        self._writer.transport.pause_reading()
+
+    def resume_reading(self) -> None:
+        self._writer.transport.resume_reading()
 
     async def close(self, code: int = 1000, *, timeout: float = 1.0) -> None:
         if self._closed and self._writer.is_closing():
