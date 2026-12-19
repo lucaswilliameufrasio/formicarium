@@ -233,8 +233,9 @@ many PostgreSQL connections the server opens. Each room is pinned to one of
 them in rotation, so its commits stay ordered while different rooms commit in
 parallel. With one connection, commits from every room queued on a single
 backend and the process topped out at about 5,000–7,000 commands/s whatever the
-number of rooms; throughput grows almost linearly with the pool, and 63 rooms
-at 63,000 offered commands/s were healthy with 16 connections
+number of rooms; throughput grows almost linearly with the pool. With the
+default 16, 63 rooms were healthy at 25,200 offered commands/s and reached
+30,000–45,000 at 63,000, which 32 connections absorbed in full
 (`benchmarks/game-server`, follow-up to #19). Each connection is a database
 backend, so keep the pool within `max_connections`. Ownership covers every
 connection: the first one holds the owner lock and startup waits until no extra

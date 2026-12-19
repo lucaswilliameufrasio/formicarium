@@ -512,8 +512,8 @@ commands/s. Treat ceilings as ranges.
 ### Follow-up: a pool of database connections (2026-12-19)
 
 Since `b60a464` the server opens `FORMICARIUM_DATABASE_POOL` connections
-(1–64, default 8) and pins each room to one of them in rotation, so a room's
-commits stay ordered while different rooms commit in parallel. Results at the
+(1–64; default 8, then 16 since `48488a1`) and pins each room to one of them
+in rotation, so a room's commits stay ordered while different rooms commit in parallel. Results at the
 clean revision `92f7ac3` are in `results/05-pool/`.
 
 Pool size sweep, one execution per size, on the steps that saturated with one
@@ -529,10 +529,11 @@ connection (1,000 offered commands/s per room):
 | 32 | 15,997 | 15 | 62,952 | 50 | 15 | 270 |
 
 `POOL=1` reproduces the earlier ceiling, and throughput then grows almost
-linearly with connections until the offered load is met: 16 rooms are healthy
-from 4 connections, 63 rooms at 63,000 offered commands/s from 16. With 32
-connections the busiest driver worker used 45 % of a core, so 63,000 is again
-the offered load, not a server limit. Each connection is one PostgreSQL backend,
+linearly with connections: 16 rooms are healthy from 4 connections. 63 rooms
+at 63,000 offered commands/s passed the throughput ratio with 16 connections
+only barely (0.71 of the offered load) and absorbed all of it with 32, where the
+busiest driver worker used 45 % of a core, so 63,000 is the offered load, not a
+server limit. These are single executions. Each connection is one PostgreSQL backend,
 so the pool size has to fit the database's `max_connections` (100 by default)
 together with everything else using it.
 
@@ -544,6 +545,27 @@ offered load in run-b). Every slow reader was evicted in every step. The
 single-room 04 campaign is unchanged by the pool, as expected for one room:
 healthy at 400, unhealthy at 1,000 with 459–616 commands/s, and recovery exact
 (version 22) in both runs.
+
+The default then moved to 16 (`DEFAULT_POOL`). Two more runs of the matrix at
+`48488a1` (`results/05-pool16/`). Their summaries record `fb6b86a`: the same
+tree before its commit message was corrected, which was never pushed.
+
+| Rooms | Offered cmd/s | Achieved cmd/s | p50 ms | p95 ms | p99 ms | Room commit ms | Server CPU % | Healthy |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 1 | 1,000 | 1,000 / 1,000 | 4.1 / 5.9 | 6.4 / 16.2 | 8.1 / 25.2 | 2.5 / 3.8 | 7 / 8 | yes / yes |
+| 16 | 6,400 | 6,399 / 6,399 | 6.4 / 6.0 | 9.8 / 9.1 | 11.8 / 11.7 | 4.2 / 4.1 | 57 / 58 | yes / yes |
+| 16 | 16,000 | 15,997 / 15,997 | 7.3 / 12.0 | 14.9 / 19.4 | 34.1 / 24.3 | 5.2 / 7.6 | 95 / 88 | yes / yes |
+| 63 | 6,300 | 6,299 / 6,299 | 25.0 / 29.2 | 36.7 / 54.9 | 42.0 / 78.5 | 16.6 / 19.3 | 56 / 53 | yes / yes |
+| 63 | 25,200 | 25,196 / 25,191 | 29.9 / 31.3 | 44.4 / 46.8 | 51.0 / 53.6 | 19.1 / 20.0 | 141 / 140 | yes / yes |
+| 63 | 63,000 | 40,766 / 30,258 | 48.3 / 61.2 | 67.0 / 101.3 | 94.5 / 211.4 | 24.6 / 33.3 | 173 / 122 | no / no |
+
+Every step up to 63 rooms × 400 commands/s (25,200 offered) was healthy in
+both runs, every slow reader was evicted, and the 04 campaign and recovery
+behaved as before (healthy at 400, 440–714 commands/s at 1,000 offered, exact
+recovery at version 22). At 63,000 offered, 16 connections reached 30,258–
+44,646 commands/s across three executions; that step needs a larger pool. Low-load
+p99 outliers of 90–186 ms appeared in single steps of both runs and did
+not repeat.
 
 ## Limits
 
