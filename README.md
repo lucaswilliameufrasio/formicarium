@@ -20,6 +20,10 @@ publishes the reproducible campaign runner, raw runs, charts, first unhealthy st
 limitations for the five strategies. The [game-server load campaign](benchmarks/game-server/README.md)
 drives the real room-scoped WebSocket server with a seeded mixed workload, slow spectator,
 bounded saturation thresholds, resource/latency metrics and durable kill/restart recovery.
+On one host, an in-memory room stayed healthy up to the highest tested 2,000 commands/s
+(p95 under 1 ms). A PostgreSQL-backed room levels off at roughly 390–534 commands/s
+because every accepted command is committed before the next, and a SIGKILL restart
+restored identical state.
 
 ## Run the authoritative session server
 

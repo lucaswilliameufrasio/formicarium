@@ -1,0 +1,1747 @@
+{
+  "comparison": {
+    "after": {
+      "attempts": 1,
+      "elapsed_ms": 1.559,
+      "includes_spectator": true,
+      "ok": true,
+      "owners": {
+        "0": 1,
+        "1": null,
+        "10": null,
+        "11": 2,
+        "12": null,
+        "13": null,
+        "14": null,
+        "15": 1,
+        "2": null,
+        "3": null,
+        "4": null,
+        "5": null,
+        "6": 2,
+        "7": 1,
+        "8": null,
+        "9": null
+      },
+      "players": [
+        1,
+        2
+      ],
+      "proposals": [
+        {
+          "amount": 25,
+          "from": 2,
+          "id": 4,
+          "to": 1
+        },
+        {
+          "amount": 1,
+          "from": 2,
+          "id": 5,
+          "to": 1
+        },
+        {
+          "amount": 25,
+          "from": 2,
+          "id": 8,
+          "to": 1
+        },
+        {
+          "amount": 10,
+          "from": 1,
+          "id": 9,
+          "to": 2
+        },
+        {
+          "amount": 5,
+          "from": 1,
+          "id": 10,
+          "to": 2
+        }
+      ],
+      "protocol": 1,
+      "room": "gr75975fca6eb5a37recovery",
+      "scenario": "snapshot",
+      "stockpiles": {
+        "1": 3033,
+        "2": 3818
+      },
+      "version": 22
+    },
+    "before": {
+      "attempts": 1,
+      "elapsed_ms": 1.796,
+      "includes_spectator": true,
+      "ok": true,
+      "owners": {
+        "0": 1,
+        "1": null,
+        "10": null,
+        "11": 2,
+        "12": null,
+        "13": null,
+        "14": null,
+        "15": 1,
+        "2": null,
+        "3": null,
+        "4": null,
+        "5": null,
+        "6": 2,
+        "7": 1,
+        "8": null,
+        "9": null
+      },
+      "players": [
+        1,
+        2
+      ],
+      "proposals": [
+        {
+          "amount": 25,
+          "from": 2,
+          "id": 4,
+          "to": 1
+        },
+        {
+          "amount": 1,
+          "from": 2,
+          "id": 5,
+          "to": 1
+        },
+        {
+          "amount": 25,
+          "from": 2,
+          "id": 8,
+          "to": 1
+        },
+        {
+          "amount": 10,
+          "from": 1,
+          "id": 9,
+          "to": 2
+        },
+        {
+          "amount": 5,
+          "from": 1,
+          "id": 10,
+          "to": 2
+        }
+      ],
+      "protocol": 1,
+      "room": "gr75975fca6eb5a37recovery",
+      "scenario": "snapshot",
+      "stockpiles": {
+        "1": 3033,
+        "2": 3818
+      },
+      "version": 22
+    },
+    "checks": {
+      "after_ok": true,
+      "before_ok": true,
+      "nonzero_activity": true,
+      "owners_equal": true,
+      "proposals_equal": true,
+      "stockpiles_equal": true,
+      "version_equal": true
+    },
+    "ok": true
+  },
+  "duration_ms": 1402.648,
+  "kill": {
+    "at_utc": "2026-12-19T15:39:11Z",
+    "log_tail": "listening on 127.0.0.1:60785\n",
+    "returncode": -9,
+    "signal": "SIGKILL",
+    "signaled": true,
+    "stopped_at_utc": "2026-12-19T15:39:11Z"
+  },
+  "label": "run-1",
+  "metrics": {
+    "after_restart": {
+      "error": null,
+      "ok": true,
+      "sample_count": 11,
+      "samples": {
+        "atlas_accepted_total": 0.0,
+        "atlas_commit_microseconds_total": 0.0,
+        "atlas_commits_total": 0.0,
+        "atlas_evictions_total": 0.0,
+        "atlas_fanout_total": 0.0,
+        "atlas_players": 0.0,
+        "atlas_restarts_total": 37.0,
+        "atlas_spectators": 0.0,
+        "atlas_tick_microseconds_total": 0.0,
+        "atlas_ticks_total": 0.0,
+        "atlas_world_version": 31102.0
+      },
+      "status": 200
+    },
+    "before_kill": {
+      "error": null,
+      "ok": true,
+      "sample_count": 11,
+      "samples": {
+        "atlas_accepted_total": 0.0,
+        "atlas_commit_microseconds_total": 0.0,
+        "atlas_commits_total": 0.0,
+        "atlas_evictions_total": 0.0,
+        "atlas_fanout_total": 0.0,
+        "atlas_players": 0.0,
+        "atlas_restarts_total": 36.0,
+        "atlas_spectators": 0.0,
+        "atlas_tick_microseconds_total": 0.0,
+        "atlas_ticks_total": 0.0,
+        "atlas_world_version": 31006.0
+      },
+      "status": 200
+    }
+  },
+  "phase": "measured",
+  "phases": [
+    {
+      "command": [
+        "target/release/server",
+        "--demo",
+        "--addr",
+        "127.0.0.1:60785",
+        "--tick-interval-ms",
+        "500",
+        "--bots",
+        "--bot-interval-ms",
+        "1500"
+      ],
+      "health": {
+        "attempts": 2,
+        "body": "{\"status\":\"ok\"}",
+        "ok": true,
+        "status": 200
+      },
+      "kill": {
+        "at_utc": "2026-12-19T15:39:11Z",
+        "log_tail": "listening on 127.0.0.1:60785\n",
+        "returncode": -9,
+        "signal": "SIGKILL",
+        "signaled": true,
+        "stopped_at_utc": "2026-12-19T15:39:11Z"
+      },
+      "log_file": "logs/recovery/run-1-server1.log",
+      "phase": "before_kill",
+      "pid": 609801,
+      "pre_kill_snapshot": {
+        "attempts": 1,
+        "elapsed_ms": 1.796,
+        "includes_spectator": true,
+        "ok": true,
+        "owners": {
+          "0": 1,
+          "1": null,
+          "10": null,
+          "11": 2,
+          "12": null,
+          "13": null,
+          "14": null,
+          "15": 1,
+          "2": null,
+          "3": null,
+          "4": null,
+          "5": null,
+          "6": 2,
+          "7": 1,
+          "8": null,
+          "9": null
+        },
+        "players": [
+          1,
+          2
+        ],
+        "proposals": [
+          {
+            "amount": 25,
+            "from": 2,
+            "id": 4,
+            "to": 1
+          },
+          {
+            "amount": 1,
+            "from": 2,
+            "id": 5,
+            "to": 1
+          },
+          {
+            "amount": 25,
+            "from": 2,
+            "id": 8,
+            "to": 1
+          },
+          {
+            "amount": 10,
+            "from": 1,
+            "id": 9,
+            "to": 2
+          },
+          {
+            "amount": 5,
+            "from": 1,
+            "id": 10,
+            "to": 2
+          }
+        ],
+        "protocol": 1,
+        "room": "gr75975fca6eb5a37recovery",
+        "scenario": "snapshot",
+        "stockpiles": {
+          "1": 3033,
+          "2": 3818
+        },
+        "version": 22
+      },
+      "resources": {
+        "cpu_percent_avg": 1.77,
+        "cpu_seconds_delta": 0.02,
+        "cpu_seconds_end": 0.04,
+        "cpu_seconds_start": 0.02,
+        "end_rss_kib": 9836,
+        "peak_hwm_kib": 9960,
+        "peak_rss_kib": 9960,
+        "peak_rss_mib": 9.727,
+        "sample_count": 24,
+        "samples": [
+          {
+            "cpu_seconds": 0.02,
+            "hwm_kib": 7608,
+            "rss_kib": 7608,
+            "t_ms": 0.327
+          },
+          {
+            "cpu_seconds": 0.02,
+            "hwm_kib": 7608,
+            "rss_kib": 7608,
+            "t_ms": 50.554
+          },
+          {
+            "cpu_seconds": 0.03,
+            "hwm_kib": 8148,
+            "rss_kib": 8148,
+            "t_ms": 100.766
+          },
+          {
+            "cpu_seconds": 0.03,
+            "hwm_kib": 8148,
+            "rss_kib": 8148,
+            "t_ms": 150.945
+          },
+          {
+            "cpu_seconds": 0.03,
+            "hwm_kib": 8148,
+            "rss_kib": 8148,
+            "t_ms": 201.118
+          },
+          {
+            "cpu_seconds": 0.03,
+            "hwm_kib": 8148,
+            "rss_kib": 8148,
+            "t_ms": 251.289
+          },
+          {
+            "cpu_seconds": 0.03,
+            "hwm_kib": 8284,
+            "rss_kib": 8284,
+            "t_ms": 301.45
+          },
+          {
+            "cpu_seconds": 0.03,
+            "hwm_kib": 8284,
+            "rss_kib": 8284,
+            "t_ms": 351.634
+          },
+          {
+            "cpu_seconds": 0.03,
+            "hwm_kib": 8284,
+            "rss_kib": 8284,
+            "t_ms": 401.803
+          },
+          {
+            "cpu_seconds": 0.03,
+            "hwm_kib": 8284,
+            "rss_kib": 8284,
+            "t_ms": 451.977
+          },
+          {
+            "cpu_seconds": 0.03,
+            "hwm_kib": 9296,
+            "rss_kib": 9296,
+            "t_ms": 502.149
+          },
+          {
+            "cpu_seconds": 0.03,
+            "hwm_kib": 9296,
+            "rss_kib": 9296,
+            "t_ms": 552.328
+          },
+          {
+            "cpu_seconds": 0.03,
+            "hwm_kib": 9304,
+            "rss_kib": 9304,
+            "t_ms": 602.582
+          },
+          {
+            "cpu_seconds": 0.03,
+            "hwm_kib": 9304,
+            "rss_kib": 9304,
+            "t_ms": 652.784
+          },
+          {
+            "cpu_seconds": 0.03,
+            "hwm_kib": 9308,
+            "rss_kib": 9308,
+            "t_ms": 702.974
+          },
+          {
+            "cpu_seconds": 0.03,
+            "hwm_kib": 9308,
+            "rss_kib": 9308,
+            "t_ms": 753.125
+          },
+          {
+            "cpu_seconds": 0.03,
+            "hwm_kib": 9312,
+            "rss_kib": 9312,
+            "t_ms": 803.294
+          },
+          {
+            "cpu_seconds": 0.03,
+            "hwm_kib": 9312,
+            "rss_kib": 9312,
+            "t_ms": 853.441
+          },
+          {
+            "cpu_seconds": 0.03,
+            "hwm_kib": 9316,
+            "rss_kib": 9316,
+            "t_ms": 903.612
+          },
+          {
+            "cpu_seconds": 0.03,
+            "hwm_kib": 9316,
+            "rss_kib": 9316,
+            "t_ms": 953.799
+          },
+          {
+            "cpu_seconds": 0.03,
+            "hwm_kib": 9932,
+            "rss_kib": 9932,
+            "t_ms": 1003.957
+          },
+          {
+            "cpu_seconds": 0.03,
+            "hwm_kib": 9932,
+            "rss_kib": 9932,
+            "t_ms": 1054.114
+          },
+          {
+            "cpu_seconds": 0.03,
+            "hwm_kib": 9960,
+            "rss_kib": 9960,
+            "t_ms": 1104.268
+          },
+          {
+            "cpu_seconds": 0.04,
+            "hwm_kib": 9836,
+            "rss_kib": 9836,
+            "t_ms": 1130.223
+          }
+        ],
+        "sampling_interval_ms": 50.0,
+        "start_rss_kib": 7608,
+        "wall_ms": 1130.225
+      },
+      "setup_driver": {
+        "driver_command": [
+          "~/.local/share/mise/installs/python/3.15.3/bin/python3",
+          "benchmarks/game-server/driver.py",
+          "--base-url",
+          "http://127.0.0.1:60785",
+          "--room",
+          "gr75975fca6eb5a37recovery",
+          "--scenario",
+          "mixed",
+          "--seed",
+          "7",
+          "--interval-ms",
+          "100",
+          "--command-timeout-ms",
+          "2000",
+          "--connect-timeout-ms",
+          "3000",
+          "--convergence-timeout-ms",
+          "1500",
+          "--snapshot-timeout-ms",
+          "3000",
+          "--max-commands-per-client",
+          "0",
+          "--duration-ms",
+          "1000"
+        ],
+        "duration_ms": 1129.806,
+        "report": {
+          "achieved_commands_per_s": 19.9922,
+          "achieved_ratio": 0.999608,
+          "background_errors": [],
+          "bootstrap": {
+            "acceptance_ok": true,
+            "acceptance_proposal_id": 1,
+            "conflict_ok": true,
+            "conflict_region": 15,
+            "conflict_rejections": 1,
+            "conflict_successes": 1,
+            "rejection_ok": true
+          },
+          "commands": {
+            "action_counts": {
+              "accept_proposal": 1,
+              "claim": 11,
+              "propose_transfer": 10,
+              "reject_proposal": 4
+            },
+            "classifications": {
+              "expected_rejection": 6,
+              "success": 20
+            },
+            "commands_total": 26,
+            "connection_errors": 0,
+            "errors_total": 6,
+            "expected_rejection_rate": 0.230769,
+            "expected_rejections": 6,
+            "latency_ms": {
+              "count": 26,
+              "max": 38.5757,
+              "mean": 5.553,
+              "min": 0.1471,
+              "p50": 2.7896,
+              "p95": 36.7233,
+              "p99": 38.5757
+            },
+            "latency_samples_ms": [
+              0.147,
+              0.155,
+              1.939,
+              1.952,
+              1.977,
+              1.978,
+              2.536,
+              2.656,
+              2.668,
+              2.676,
+              2.709,
+              2.767,
+              2.79,
+              2.792,
+              2.809,
+              2.864,
+              3.189,
+              3.649,
+              3.755,
+              3.873,
+              4.672,
+              4.701,
+              4.754,
+              5.072,
+              36.723,
+              38.576
+            ],
+            "rejection_rate": 0.230769,
+            "rejection_rate_by_code": {
+              "conflict": 6
+            },
+            "rejection_rate_by_intent": {
+              "conflict": 5,
+              "conflict_pair": 1
+            },
+            "rejections_total": 6,
+            "successes": 20,
+            "timeouts": 0,
+            "unexpected_rejection_rate": 0.0,
+            "unexpected_rejections": 0,
+            "unexpected_successes": 0
+          },
+          "convergence": {
+            "checked_sessions": 3,
+            "ok": true,
+            "owners": {
+              "0": 1,
+              "1": null,
+              "10": null,
+              "11": 2,
+              "12": null,
+              "13": null,
+              "14": null,
+              "15": 1,
+              "2": null,
+              "3": null,
+              "4": null,
+              "5": null,
+              "6": 2,
+              "7": 1,
+              "8": null,
+              "9": null
+            },
+            "version": 21,
+            "versions": [
+              21,
+              21,
+              21
+            ]
+          },
+          "duration_ms": 1000,
+          "elapsed_ms": 1056.313,
+          "errors": [],
+          "fast_spectator_updates_received": 22,
+          "fresh_snapshot": {
+            "attempts": 1,
+            "matches_active": true,
+            "ok": true,
+            "version": 22
+          },
+          "interval_ms": 100,
+          "latency_samples_ms": [
+            0.147,
+            0.155,
+            1.939,
+            1.952,
+            1.977,
+            1.978,
+            2.536,
+            2.656,
+            2.668,
+            2.676,
+            2.709,
+            2.767,
+            2.79,
+            2.792,
+            2.809,
+            2.864,
+            3.189,
+            3.649,
+            3.755,
+            3.873,
+            4.672,
+            4.701,
+            4.754,
+            5.072,
+            36.723,
+            38.576
+          ],
+          "ok": true,
+          "players": [
+            {
+              "background_errors": [],
+              "bytes_received": 6982,
+              "closed_event": null,
+              "command_timeouts": 0,
+              "commands_completed": 13,
+              "commands_sent": 13,
+              "connected": true,
+              "errors_received": 3,
+              "messages_received": 26,
+              "outbound_queue": 8,
+              "player": 1,
+              "private_stockpile": 3033,
+              "protocol_errors": 0,
+              "reconnect_history": [
+                {
+                  "at": "2026-12-19T15:39:10Z",
+                  "ok": true,
+                  "old_connection_closed_state": null,
+                  "owners_equal_when_same_version": false,
+                  "player": 1,
+                  "previous_version": 4,
+                  "reconnected_version": 5,
+                  "role": "player",
+                  "version_not_regressed": true
+                },
+                {
+                  "at": "2026-12-19T15:39:10Z",
+                  "ok": true,
+                  "old_connection_closed_state": null,
+                  "owners_equal_when_same_version": false,
+                  "player": 1,
+                  "previous_version": 9,
+                  "reconnected_version": 10,
+                  "role": "player",
+                  "version_not_regressed": true
+                }
+              ],
+              "reconnects": 2,
+              "role": "player",
+              "snapshots_received": 1,
+              "unknown_events": 2,
+              "updates_received": 12,
+              "version": 22,
+              "version_regressions": 0
+            },
+            {
+              "background_errors": [],
+              "bytes_received": 4681,
+              "closed_event": null,
+              "command_timeouts": 0,
+              "commands_completed": 13,
+              "commands_sent": 13,
+              "connected": true,
+              "errors_received": 3,
+              "messages_received": 26,
+              "outbound_queue": 8,
+              "player": 2,
+              "private_stockpile": 3818,
+              "protocol_errors": 0,
+              "reconnect_history": [],
+              "reconnects": 0,
+              "role": "player",
+              "snapshots_received": 1,
+              "unknown_events": 2,
+              "updates_received": 22,
+              "version": 22,
+              "version_regressions": 0
+            }
+          ],
+          "protocol_errors": 0,
+          "reconnect_converged_all": true,
+          "reconnects": [
+            {
+              "at": "2026-12-19T15:39:10Z",
+              "ok": true,
+              "old_connection_closed_state": null,
+              "owners_equal_when_same_version": false,
+              "player": 1,
+              "previous_version": 4,
+              "reconnected_version": 5,
+              "role": "player",
+              "version_not_regressed": true
+            },
+            {
+              "at": "2026-12-19T15:39:10Z",
+              "ok": true,
+              "old_connection_closed_state": null,
+              "owners_equal_when_same_version": false,
+              "player": 1,
+              "previous_version": 9,
+              "reconnected_version": 10,
+              "role": "player",
+              "version_not_regressed": true
+            }
+          ],
+          "room": "gr75975fca6eb5a37recovery",
+          "scenario": "mixed",
+          "seed": 7,
+          "slow_reader": {
+            "enabled": false
+          },
+          "spectator": {
+            "background_errors": [],
+            "bytes_received": 3875,
+            "closed_event": null,
+            "command_timeouts": 0,
+            "commands_completed": 0,
+            "commands_sent": 0,
+            "connected": true,
+            "errors_received": 0,
+            "messages_received": 23,
+            "outbound_queue": 8,
+            "player": null,
+            "private_stockpile": null,
+            "protocol_errors": 0,
+            "reconnect_history": [],
+            "reconnects": 0,
+            "role": "spectator",
+            "snapshots_received": 1,
+            "unknown_events": 2,
+            "updates_received": 22,
+            "version": 22,
+            "version_regressions": 0
+          },
+          "target_commands_per_s": 20.0,
+          "version_regressions": 0,
+          "workload_commands": {
+            "action_counts": {
+              "claim": 9,
+              "propose_transfer": 8,
+              "reject_proposal": 3
+            },
+            "classifications": {
+              "expected_rejection": 5,
+              "success": 15
+            },
+            "commands_total": 20,
+            "connection_errors": 0,
+            "errors_total": 5,
+            "expected_rejection_rate": 0.25,
+            "expected_rejections": 5,
+            "latency_ms": {
+              "count": 20,
+              "max": 38.5757,
+              "mean": 6.4564,
+              "min": 0.1471,
+              "p50": 2.792,
+              "p95": 36.7233,
+              "p99": 38.5757
+            },
+            "latency_samples_ms": [
+              0.147,
+              0.155,
+              2.536,
+              2.656,
+              2.668,
+              2.676,
+              2.709,
+              2.767,
+              2.79,
+              2.792,
+              2.809,
+              2.864,
+              3.189,
+              3.873,
+              4.672,
+              4.701,
+              4.754,
+              5.072,
+              36.723,
+              38.576
+            ],
+            "rejection_rate": 0.25,
+            "rejection_rate_by_code": {
+              "conflict": 5
+            },
+            "rejection_rate_by_intent": {
+              "conflict": 5
+            },
+            "rejections_total": 5,
+            "successes": 15,
+            "timeouts": 0,
+            "unexpected_rejection_rate": 0.0,
+            "unexpected_rejections": 0,
+            "unexpected_successes": 0
+          },
+          "workload_elapsed_ms": 1000.392
+        },
+        "returncode": 0,
+        "started_at_utc": "2026-12-19T15:39:09Z",
+        "stderr": "",
+        "stdout_parse_error": null,
+        "timed_out": false
+      },
+      "started_at_utc": "2026-12-19T15:39:09Z"
+    },
+    {
+      "command": [
+        "target/release/server",
+        "--demo",
+        "--addr",
+        "127.0.0.1:60785",
+        "--tick-interval-ms",
+        "500",
+        "--bots",
+        "--bot-interval-ms",
+        "1500"
+      ],
+      "health": {
+        "attempts": 2,
+        "body": "{\"status\":\"ok\"}",
+        "ok": true,
+        "status": 200
+      },
+      "log_file": "logs/recovery/run-1-server2.log",
+      "metrics": {
+        "error": null,
+        "ok": true,
+        "sample_count": 11
+      },
+      "phase": "after_restart",
+      "pid": 609925,
+      "post_restart_snapshot": {
+        "attempts": 1,
+        "elapsed_ms": 1.559,
+        "includes_spectator": true,
+        "ok": true,
+        "owners": {
+          "0": 1,
+          "1": null,
+          "10": null,
+          "11": 2,
+          "12": null,
+          "13": null,
+          "14": null,
+          "15": 1,
+          "2": null,
+          "3": null,
+          "4": null,
+          "5": null,
+          "6": 2,
+          "7": 1,
+          "8": null,
+          "9": null
+        },
+        "players": [
+          1,
+          2
+        ],
+        "proposals": [
+          {
+            "amount": 25,
+            "from": 2,
+            "id": 4,
+            "to": 1
+          },
+          {
+            "amount": 1,
+            "from": 2,
+            "id": 5,
+            "to": 1
+          },
+          {
+            "amount": 25,
+            "from": 2,
+            "id": 8,
+            "to": 1
+          },
+          {
+            "amount": 10,
+            "from": 1,
+            "id": 9,
+            "to": 2
+          },
+          {
+            "amount": 5,
+            "from": 1,
+            "id": 10,
+            "to": 2
+          }
+        ],
+        "protocol": 1,
+        "room": "gr75975fca6eb5a37recovery",
+        "scenario": "snapshot",
+        "stockpiles": {
+          "1": 3033,
+          "2": 3818
+        },
+        "version": 22
+      },
+      "post_snapshot_driver": {
+        "driver_command": [
+          "~/.local/share/mise/installs/python/3.15.3/bin/python3",
+          "benchmarks/game-server/driver.py",
+          "--base-url",
+          "http://127.0.0.1:60785",
+          "--room",
+          "gr75975fca6eb5a37recovery",
+          "--scenario",
+          "snapshot",
+          "--snapshot-timeout-ms",
+          "3000"
+        ],
+        "duration_ms": 71.95,
+        "report": {
+          "attempts": 1,
+          "elapsed_ms": 1.559,
+          "includes_spectator": true,
+          "ok": true,
+          "owners": {
+            "0": 1,
+            "1": null,
+            "10": null,
+            "11": 2,
+            "12": null,
+            "13": null,
+            "14": null,
+            "15": 1,
+            "2": null,
+            "3": null,
+            "4": null,
+            "5": null,
+            "6": 2,
+            "7": 1,
+            "8": null,
+            "9": null
+          },
+          "players": [
+            1,
+            2
+          ],
+          "proposals": [
+            {
+              "amount": 25,
+              "from": 2,
+              "id": 4,
+              "to": 1
+            },
+            {
+              "amount": 1,
+              "from": 2,
+              "id": 5,
+              "to": 1
+            },
+            {
+              "amount": 25,
+              "from": 2,
+              "id": 8,
+              "to": 1
+            },
+            {
+              "amount": 10,
+              "from": 1,
+              "id": 9,
+              "to": 2
+            },
+            {
+              "amount": 5,
+              "from": 1,
+              "id": 10,
+              "to": 2
+            }
+          ],
+          "protocol": 1,
+          "room": "gr75975fca6eb5a37recovery",
+          "scenario": "snapshot",
+          "stockpiles": {
+            "1": 3033,
+            "2": 3818
+          },
+          "version": 22
+        },
+        "returncode": 0,
+        "started_at_utc": "2026-12-19T15:39:11Z",
+        "stderr": "",
+        "stdout_parse_error": null,
+        "timed_out": false
+      },
+      "resources": {
+        "cpu_percent_avg": 13.819,
+        "cpu_seconds_delta": 0.01,
+        "cpu_seconds_end": 0.03,
+        "cpu_seconds_start": 0.02,
+        "end_rss_kib": 7716,
+        "peak_hwm_kib": 7716,
+        "peak_rss_kib": 7716,
+        "peak_rss_mib": 7.535,
+        "sample_count": 3,
+        "samples": [
+          {
+            "cpu_seconds": 0.02,
+            "hwm_kib": 7564,
+            "rss_kib": 7564,
+            "t_ms": 0.306
+          },
+          {
+            "cpu_seconds": 0.02,
+            "hwm_kib": 7568,
+            "rss_kib": 7568,
+            "t_ms": 50.502
+          },
+          {
+            "cpu_seconds": 0.03,
+            "hwm_kib": 7716,
+            "rss_kib": 7716,
+            "t_ms": 72.361
+          }
+        ],
+        "sampling_interval_ms": 50.0,
+        "start_rss_kib": 7564,
+        "wall_ms": 72.362
+      },
+      "started_at_utc": "2026-12-19T15:39:11Z"
+    },
+    {
+      "log_tail": "listening on 127.0.0.1:60785\n",
+      "phase": "after_restart_stop",
+      "pid": 609925,
+      "returncode": -15,
+      "signal": "SIGTERM",
+      "signaled": true,
+      "stopped_at_utc": "2026-12-19T15:39:11Z"
+    }
+  ],
+  "post_restart_snapshot": {
+    "attempts": 1,
+    "elapsed_ms": 1.559,
+    "includes_spectator": true,
+    "ok": true,
+    "owners": {
+      "0": 1,
+      "1": null,
+      "10": null,
+      "11": 2,
+      "12": null,
+      "13": null,
+      "14": null,
+      "15": 1,
+      "2": null,
+      "3": null,
+      "4": null,
+      "5": null,
+      "6": 2,
+      "7": 1,
+      "8": null,
+      "9": null
+    },
+    "players": [
+      1,
+      2
+    ],
+    "proposals": [
+      {
+        "amount": 25,
+        "from": 2,
+        "id": 4,
+        "to": 1
+      },
+      {
+        "amount": 1,
+        "from": 2,
+        "id": 5,
+        "to": 1
+      },
+      {
+        "amount": 25,
+        "from": 2,
+        "id": 8,
+        "to": 1
+      },
+      {
+        "amount": 10,
+        "from": 1,
+        "id": 9,
+        "to": 2
+      },
+      {
+        "amount": 5,
+        "from": 1,
+        "id": 10,
+        "to": 2
+      }
+    ],
+    "protocol": 1,
+    "room": "gr75975fca6eb5a37recovery",
+    "scenario": "snapshot",
+    "stockpiles": {
+      "1": 3033,
+      "2": 3818
+    },
+    "version": 22
+  },
+  "pre_kill_snapshot": {
+    "attempts": 1,
+    "elapsed_ms": 1.796,
+    "includes_spectator": true,
+    "ok": true,
+    "owners": {
+      "0": 1,
+      "1": null,
+      "10": null,
+      "11": 2,
+      "12": null,
+      "13": null,
+      "14": null,
+      "15": 1,
+      "2": null,
+      "3": null,
+      "4": null,
+      "5": null,
+      "6": 2,
+      "7": 1,
+      "8": null,
+      "9": null
+    },
+    "players": [
+      1,
+      2
+    ],
+    "proposals": [
+      {
+        "amount": 25,
+        "from": 2,
+        "id": 4,
+        "to": 1
+      },
+      {
+        "amount": 1,
+        "from": 2,
+        "id": 5,
+        "to": 1
+      },
+      {
+        "amount": 25,
+        "from": 2,
+        "id": 8,
+        "to": 1
+      },
+      {
+        "amount": 10,
+        "from": 1,
+        "id": 9,
+        "to": 2
+      },
+      {
+        "amount": 5,
+        "from": 1,
+        "id": 10,
+        "to": 2
+      }
+    ],
+    "protocol": 1,
+    "room": "gr75975fca6eb5a37recovery",
+    "scenario": "snapshot",
+    "stockpiles": {
+      "1": 3033,
+      "2": 3818
+    },
+    "version": 22
+  },
+  "report": {
+    "comparison": {
+      "after": {
+        "attempts": 1,
+        "elapsed_ms": 1.559,
+        "includes_spectator": true,
+        "ok": true,
+        "owners": {
+          "0": 1,
+          "1": null,
+          "10": null,
+          "11": 2,
+          "12": null,
+          "13": null,
+          "14": null,
+          "15": 1,
+          "2": null,
+          "3": null,
+          "4": null,
+          "5": null,
+          "6": 2,
+          "7": 1,
+          "8": null,
+          "9": null
+        },
+        "players": [
+          1,
+          2
+        ],
+        "proposals": [
+          {
+            "amount": 25,
+            "from": 2,
+            "id": 4,
+            "to": 1
+          },
+          {
+            "amount": 1,
+            "from": 2,
+            "id": 5,
+            "to": 1
+          },
+          {
+            "amount": 25,
+            "from": 2,
+            "id": 8,
+            "to": 1
+          },
+          {
+            "amount": 10,
+            "from": 1,
+            "id": 9,
+            "to": 2
+          },
+          {
+            "amount": 5,
+            "from": 1,
+            "id": 10,
+            "to": 2
+          }
+        ],
+        "protocol": 1,
+        "room": "gr75975fca6eb5a37recovery",
+        "scenario": "snapshot",
+        "stockpiles": {
+          "1": 3033,
+          "2": 3818
+        },
+        "version": 22
+      },
+      "before": {
+        "attempts": 1,
+        "elapsed_ms": 1.796,
+        "includes_spectator": true,
+        "ok": true,
+        "owners": {
+          "0": 1,
+          "1": null,
+          "10": null,
+          "11": 2,
+          "12": null,
+          "13": null,
+          "14": null,
+          "15": 1,
+          "2": null,
+          "3": null,
+          "4": null,
+          "5": null,
+          "6": 2,
+          "7": 1,
+          "8": null,
+          "9": null
+        },
+        "players": [
+          1,
+          2
+        ],
+        "proposals": [
+          {
+            "amount": 25,
+            "from": 2,
+            "id": 4,
+            "to": 1
+          },
+          {
+            "amount": 1,
+            "from": 2,
+            "id": 5,
+            "to": 1
+          },
+          {
+            "amount": 25,
+            "from": 2,
+            "id": 8,
+            "to": 1
+          },
+          {
+            "amount": 10,
+            "from": 1,
+            "id": 9,
+            "to": 2
+          },
+          {
+            "amount": 5,
+            "from": 1,
+            "id": 10,
+            "to": 2
+          }
+        ],
+        "protocol": 1,
+        "room": "gr75975fca6eb5a37recovery",
+        "scenario": "snapshot",
+        "stockpiles": {
+          "1": 3033,
+          "2": 3818
+        },
+        "version": 22
+      },
+      "checks": {
+        "after_ok": true,
+        "before_ok": true,
+        "nonzero_activity": true,
+        "owners_equal": true,
+        "proposals_equal": true,
+        "stockpiles_equal": true,
+        "version_equal": true
+      },
+      "ok": true
+    },
+    "ok": true,
+    "setup_error": null
+  },
+  "restart_health": {
+    "attempts": 2,
+    "body": "{\"status\":\"ok\"}",
+    "ok": true,
+    "status": 200
+  },
+  "room": "gr75975fca6eb5a37recovery",
+  "room_creation": {
+    "body": "{\"host\":\"cd39f46f63f0aaa827e1b076e1aeefb9064a9f382936e538499e216e9d6fb389\",\"room\":\"gr75975fca6eb5a37recovery\"}",
+    "error": null,
+    "ok": true,
+    "parsed": {
+      "host": "cd39f46f63f0aaa827e1b076e1aeefb9064a9f382936e538499e216e9d6fb389",
+      "room": "gr75975fca6eb5a37recovery"
+    },
+    "request": {
+      "room": "gr75975fca6eb5a37recovery"
+    },
+    "status": 200
+  },
+  "scenario": "recovery",
+  "seed": 7,
+  "setup_driver": {
+    "driver_command": [
+      "~/.local/share/mise/installs/python/3.15.3/bin/python3",
+      "benchmarks/game-server/driver.py",
+      "--base-url",
+      "http://127.0.0.1:60785",
+      "--room",
+      "gr75975fca6eb5a37recovery",
+      "--scenario",
+      "mixed",
+      "--seed",
+      "7",
+      "--interval-ms",
+      "100",
+      "--command-timeout-ms",
+      "2000",
+      "--connect-timeout-ms",
+      "3000",
+      "--convergence-timeout-ms",
+      "1500",
+      "--snapshot-timeout-ms",
+      "3000",
+      "--max-commands-per-client",
+      "0",
+      "--duration-ms",
+      "1000"
+    ],
+    "duration_ms": 1129.806,
+    "report": {
+      "achieved_commands_per_s": 19.9922,
+      "achieved_ratio": 0.999608,
+      "background_errors": [],
+      "bootstrap": {
+        "acceptance_ok": true,
+        "acceptance_proposal_id": 1,
+        "conflict_ok": true,
+        "conflict_region": 15,
+        "conflict_rejections": 1,
+        "conflict_successes": 1,
+        "rejection_ok": true
+      },
+      "commands": {
+        "action_counts": {
+          "accept_proposal": 1,
+          "claim": 11,
+          "propose_transfer": 10,
+          "reject_proposal": 4
+        },
+        "classifications": {
+          "expected_rejection": 6,
+          "success": 20
+        },
+        "commands_total": 26,
+        "connection_errors": 0,
+        "errors_total": 6,
+        "expected_rejection_rate": 0.230769,
+        "expected_rejections": 6,
+        "latency_ms": {
+          "count": 26,
+          "max": 38.5757,
+          "mean": 5.553,
+          "min": 0.1471,
+          "p50": 2.7896,
+          "p95": 36.7233,
+          "p99": 38.5757
+        },
+        "latency_samples_ms": [
+          0.147,
+          0.155,
+          1.939,
+          1.952,
+          1.977,
+          1.978,
+          2.536,
+          2.656,
+          2.668,
+          2.676,
+          2.709,
+          2.767,
+          2.79,
+          2.792,
+          2.809,
+          2.864,
+          3.189,
+          3.649,
+          3.755,
+          3.873,
+          4.672,
+          4.701,
+          4.754,
+          5.072,
+          36.723,
+          38.576
+        ],
+        "rejection_rate": 0.230769,
+        "rejection_rate_by_code": {
+          "conflict": 6
+        },
+        "rejection_rate_by_intent": {
+          "conflict": 5,
+          "conflict_pair": 1
+        },
+        "rejections_total": 6,
+        "successes": 20,
+        "timeouts": 0,
+        "unexpected_rejection_rate": 0.0,
+        "unexpected_rejections": 0,
+        "unexpected_successes": 0
+      },
+      "convergence": {
+        "checked_sessions": 3,
+        "ok": true,
+        "owners": {
+          "0": 1,
+          "1": null,
+          "10": null,
+          "11": 2,
+          "12": null,
+          "13": null,
+          "14": null,
+          "15": 1,
+          "2": null,
+          "3": null,
+          "4": null,
+          "5": null,
+          "6": 2,
+          "7": 1,
+          "8": null,
+          "9": null
+        },
+        "version": 21,
+        "versions": [
+          21,
+          21,
+          21
+        ]
+      },
+      "duration_ms": 1000,
+      "elapsed_ms": 1056.313,
+      "errors": [],
+      "fast_spectator_updates_received": 22,
+      "fresh_snapshot": {
+        "attempts": 1,
+        "matches_active": true,
+        "ok": true,
+        "version": 22
+      },
+      "interval_ms": 100,
+      "latency_samples_ms": [
+        0.147,
+        0.155,
+        1.939,
+        1.952,
+        1.977,
+        1.978,
+        2.536,
+        2.656,
+        2.668,
+        2.676,
+        2.709,
+        2.767,
+        2.79,
+        2.792,
+        2.809,
+        2.864,
+        3.189,
+        3.649,
+        3.755,
+        3.873,
+        4.672,
+        4.701,
+        4.754,
+        5.072,
+        36.723,
+        38.576
+      ],
+      "ok": true,
+      "players": [
+        {
+          "background_errors": [],
+          "bytes_received": 6982,
+          "closed_event": null,
+          "command_timeouts": 0,
+          "commands_completed": 13,
+          "commands_sent": 13,
+          "connected": true,
+          "errors_received": 3,
+          "messages_received": 26,
+          "outbound_queue": 8,
+          "player": 1,
+          "private_stockpile": 3033,
+          "protocol_errors": 0,
+          "reconnect_history": [
+            {
+              "at": "2026-12-19T15:39:10Z",
+              "ok": true,
+              "old_connection_closed_state": null,
+              "owners_equal_when_same_version": false,
+              "player": 1,
+              "previous_version": 4,
+              "reconnected_version": 5,
+              "role": "player",
+              "version_not_regressed": true
+            },
+            {
+              "at": "2026-12-19T15:39:10Z",
+              "ok": true,
+              "old_connection_closed_state": null,
+              "owners_equal_when_same_version": false,
+              "player": 1,
+              "previous_version": 9,
+              "reconnected_version": 10,
+              "role": "player",
+              "version_not_regressed": true
+            }
+          ],
+          "reconnects": 2,
+          "role": "player",
+          "snapshots_received": 1,
+          "unknown_events": 2,
+          "updates_received": 12,
+          "version": 22,
+          "version_regressions": 0
+        },
+        {
+          "background_errors": [],
+          "bytes_received": 4681,
+          "closed_event": null,
+          "command_timeouts": 0,
+          "commands_completed": 13,
+          "commands_sent": 13,
+          "connected": true,
+          "errors_received": 3,
+          "messages_received": 26,
+          "outbound_queue": 8,
+          "player": 2,
+          "private_stockpile": 3818,
+          "protocol_errors": 0,
+          "reconnect_history": [],
+          "reconnects": 0,
+          "role": "player",
+          "snapshots_received": 1,
+          "unknown_events": 2,
+          "updates_received": 22,
+          "version": 22,
+          "version_regressions": 0
+        }
+      ],
+      "protocol_errors": 0,
+      "reconnect_converged_all": true,
+      "reconnects": [
+        {
+          "at": "2026-12-19T15:39:10Z",
+          "ok": true,
+          "old_connection_closed_state": null,
+          "owners_equal_when_same_version": false,
+          "player": 1,
+          "previous_version": 4,
+          "reconnected_version": 5,
+          "role": "player",
+          "version_not_regressed": true
+        },
+        {
+          "at": "2026-12-19T15:39:10Z",
+          "ok": true,
+          "old_connection_closed_state": null,
+          "owners_equal_when_same_version": false,
+          "player": 1,
+          "previous_version": 9,
+          "reconnected_version": 10,
+          "role": "player",
+          "version_not_regressed": true
+        }
+      ],
+      "room": "gr75975fca6eb5a37recovery",
+      "scenario": "mixed",
+      "seed": 7,
+      "slow_reader": {
+        "enabled": false
+      },
+      "spectator": {
+        "background_errors": [],
+        "bytes_received": 3875,
+        "closed_event": null,
+        "command_timeouts": 0,
+        "commands_completed": 0,
+        "commands_sent": 0,
+        "connected": true,
+        "errors_received": 0,
+        "messages_received": 23,
+        "outbound_queue": 8,
+        "player": null,
+        "private_stockpile": null,
+        "protocol_errors": 0,
+        "reconnect_history": [],
+        "reconnects": 0,
+        "role": "spectator",
+        "snapshots_received": 1,
+        "unknown_events": 2,
+        "updates_received": 22,
+        "version": 22,
+        "version_regressions": 0
+      },
+      "target_commands_per_s": 20.0,
+      "version_regressions": 0,
+      "workload_commands": {
+        "action_counts": {
+          "claim": 9,
+          "propose_transfer": 8,
+          "reject_proposal": 3
+        },
+        "classifications": {
+          "expected_rejection": 5,
+          "success": 15
+        },
+        "commands_total": 20,
+        "connection_errors": 0,
+        "errors_total": 5,
+        "expected_rejection_rate": 0.25,
+        "expected_rejections": 5,
+        "latency_ms": {
+          "count": 20,
+          "max": 38.5757,
+          "mean": 6.4564,
+          "min": 0.1471,
+          "p50": 2.792,
+          "p95": 36.7233,
+          "p99": 38.5757
+        },
+        "latency_samples_ms": [
+          0.147,
+          0.155,
+          2.536,
+          2.656,
+          2.668,
+          2.676,
+          2.709,
+          2.767,
+          2.79,
+          2.792,
+          2.809,
+          2.864,
+          3.189,
+          3.873,
+          4.672,
+          4.701,
+          4.754,
+          5.072,
+          36.723,
+          38.576
+        ],
+        "rejection_rate": 0.25,
+        "rejection_rate_by_code": {
+          "conflict": 5
+        },
+        "rejection_rate_by_intent": {
+          "conflict": 5
+        },
+        "rejections_total": 5,
+        "successes": 15,
+        "timeouts": 0,
+        "unexpected_rejection_rate": 0.0,
+        "unexpected_rejections": 0,
+        "unexpected_successes": 0
+      },
+      "workload_elapsed_ms": 1000.392
+    },
+    "returncode": 0,
+    "started_at_utc": "2026-12-19T15:39:09Z",
+    "stderr": "",
+    "stdout_parse_error": null,
+    "timed_out": false
+  },
+  "setup_error": null,
+  "started_at_utc": "2026-12-19T15:39:09Z"
+}

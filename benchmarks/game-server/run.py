@@ -82,7 +82,17 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def home_relative(path: str) -> str:
+    """Display a path without the local home directory (and so the user name)."""
+    home = str(Path.home())
+    return "~" + path[len(home):] if home and path.startswith(home + os.sep) else path
+
+
+PYTHON_DISPLAY = home_relative(sys.executable)
+
+
 def redact_sensitive(text: str) -> str:
+    text = text.replace(str(Path.home()) + os.sep, "~" + os.sep)
     text = re.sub(r"(postgres(?:ql)?://)[^\s\"']+", r"\1<redacted>", text)
     text = re.sub(r"(?i)(password|passwd|secret|token)=([^\s&\"']+)", r"\1=<redacted>", text)
     return text
@@ -251,7 +261,7 @@ def collect_metadata(
             "machine": platform.machine(),
         },
         "python_version": platform.python_version(),
-        "python_executable": sys.executable,
+        "python_executable": PYTHON_DISPLAY,
         "rustc_version": rustc.get("stdout", "").strip() or None,
         "rustc_command": rustc.get("command"),
         "server_binary": {
@@ -683,7 +693,7 @@ def invoke_driver(
         except json.JSONDecodeError as exc:
             parse_error = str(exc)
     record = {
-        "driver_command": command,
+        "driver_command": [PYTHON_DISPLAY, *command[1:]],
         "started_at_utc": started_utc,
         "duration_ms": duration_ms,
         "returncode": returncode,
@@ -2407,7 +2417,7 @@ def main(argv: list[str]) -> int:
                 str(BOT_INTERVAL_MS),
             ],
             "driver_command_template": [
-                sys.executable,
+                PYTHON_DISPLAY,
                 driver_display,
                 "--base-url",
                 "http://127.0.0.1:<PORT>",

@@ -179,6 +179,83 @@ two players; achieved throughput is measured from completed workload commands,
 so scheduling lag lowers the ratio and can reveal saturation within the
 bounded run.
 
+## Results (2026-12-19)
+
+Two complete campaigns, `run-a` and `run-b`, ran back to back at the clean
+revision `234014b` (`git_working_tree_dirty: false` in every `summary.json`).
+Server binary SHA-256 `520b0b7c3502…`, AMD Ryzen 9 7900 (12 cores, 24 threads),
+64 GB RAM, CachyOS with Linux 7.3.4, Rust 1.100.1, Python 3.15.3. PostgreSQL 19.0
+ran in the repository's rootless Docker Compose service on the same host with
+default durability settings, using a database recreated before each campaign.
+
+```sh
+mise x -- cargo build --release -p server --locked
+mise x -- python3 benchmarks/game-server/run.py --profile full \
+  --intervals-ms 50,20,10,5,2,1 --scenarios mixed,slow_reader \
+  --output-dir benchmarks/game-server/results/run-a/memory
+# FORMICARIUM_DATABASE_URL exported beforehand, pointing at an empty database
+mise x -- python3 benchmarks/game-server/run.py --profile full \
+  --intervals-ms 50,20,10,5,2,1 --require-durable \
+  --output-dir benchmarks/game-server/results/run-a/postgres
+# repeated with run-b
+```
+
+Each step is one warmup plus two measured repetitions of 2 s per scenario. Offered
+load is two players with one outstanding command each. Each cell shows
+`run-a / run-b`. Latency is end to end from the client and includes rejected
+commands. RSS is the server's peak.
+
+| Backend | Scenario | Offered cmd/s | Achieved cmd/s | p50 ms | p95 ms | p99 ms | Peak RSS MiB | Healthy |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| memory | mixed | 40 | 40 / 40 | 0.23 / 0.21 | 0.42 / 0.38 | 1.2 / 0.5 | 6.5 | yes / yes |
+| memory | mixed | 400 | 400 / 400 | 0.19 / 0.15 | 0.36 / 0.22 | 0.6 / 0.3 | 6.6 | yes / yes |
+| memory | mixed | 1000 | 1000 / 1000 | 0.15 / 0.14 | 0.29 / 0.24 | 0.5 / 0.3 | 6.6 | yes / yes |
+| memory | mixed | 2000 | 2000 / 1999 | 0.15 / 0.12 | 0.31 / 0.20 | 0.7 / 0.3 | 6.5 | yes / yes |
+| memory | slow_reader | 2000 | 1999 / 1999 | 0.16 / 0.12 | 0.34 / 0.22 | 0.8 / 0.3 | 6.9 | yes / yes |
+| postgres | mixed | 40 | 40 / 40 | 3.76 / 2.80 | 14.30 / 5.02 | 22.0 / 7.0 | 6.8 | yes / yes |
+| postgres | mixed | 200 | 200 / 200 | 2.79 / 2.74 | 8.11 / 5.04 | 24.6 / 30.8 | 7.2 | yes / yes |
+| postgres | mixed | 400 | 381 / 400 | 3.93 / 3.09 | 9.69 / 6.11 | 40.3 / 26.8 | 7.3 | yes / yes |
+| postgres | mixed | 1000 | 390 / 534 | 3.94 / 3.75 | 9.09 / 6.26 | 44.1 / 18.0 | 7.4 | no / no |
+| postgres | mixed | 2000 | 393 / 458 | 3.94 / 3.83 | 8.26 / 7.83 | 45.8 / 13.8 | 7.6 | no / no |
+| postgres | slow_reader | 40 | 40 / 40 | 3.97 / 3.94 | 7.73 / 5.94 | 68.1 / 51.9 | 8.5 | yes / yes |
+| postgres | slow_reader | 400 | 367 / 380 | 3.81 / 3.89 | 7.56 / 6.03 | 97.6 / 86.0 | 10.6 | yes / yes |
+| postgres | slow_reader | 1000 | 446 / 429 | 3.89 / 3.88 | 6.11 / 7.67 | 96.0 / 98.2 | 11.5 | no / no |
+
+The full table, every step and per-run values are in `results/run-*/*/summary.csv`.
+Charts are in `results/run-*/*/charts/`, for example
+[PostgreSQL throughput](results/run-a/postgres/charts/throughput_mixed.svg) and
+[PostgreSQL p95](results/run-a/postgres/charts/latency_p95_mixed.svg).
+
+What the runs show:
+
+- **In memory, no saturation was found.** Every step up to 2,000 offered commands/s
+  was healthy in both runs, with p95 at or below 0.63 ms and about 7 MiB RSS. That is a
+  lower bound set by the driver, not a server limit.
+- **With PostgreSQL, a room saturates between 400 and 1,000 offered commands/s.** Both
+  runs were healthy at 400 and unhealthy at 1,000, where only 39–53 % of the offered
+  load completed. Throughput levels off at 390–534 commands/s. Each room is one
+  serial actor that commits every accepted mutation before the next command, and the
+  server's own metric (`atlas_commit_microseconds_total / atlas_commits_total`)
+  rises from 3–5 ms per commit at low load to 5–9 ms at the plateau. About 43 % of
+  the mixed commands are rejected and need no commit, which is why the ceiling is
+  above one commit per 4 ms.
+- **Commit cost grows with open proposals.** Every commit rewrites the room's full
+  audit, including every open proposal, and the `CHECK` constraint parses it as
+  `jsonb`. The slow_reader scenario adds a 600-proposal burst, and the average commit
+  grows to 11–28 ms. This explains its 52–114 ms p99. Open proposals are capped at
+  1,024 per room, so the cost is bounded.
+- **Recovery is exact.** In both runs, SIGKILL during a durable room and restart on the
+  same port restored version 22 with identical owners, stockpiles, settlement
+  economies and proposals.
+- **Variance:** in memory the two runs differ by tenths of a millisecond. With
+  PostgreSQL, p50 differs by up to 1 ms and p95 by up to 9 ms at low load (`run-a`
+  ran first after the database was created). The plateau moved between 390 and 534
+  commands/s. Treat the saturation boundary as a range, not a single number.
+- **A fix found by this campaign:** the first run measured a p95 of about 41 ms even
+  in memory while p50 stayed near 0.2 ms. That was Nagle's algorithm meeting Linux
+  delayed ACKs. The server now sets `TCP_NODELAY` on accepted sockets, which brought
+  the in-memory p95 below 1 ms.
+
 ## Limits
 
 - Local loopback, single-host measurements; Python scheduler/GC and host
@@ -198,3 +275,13 @@ bounded run.
   server metric delta and reconnect convergence rather than assuming eviction.
 - No TLS, external authentication, or production database provisioning is
   performed by the runner.
+- One room, two players and one outstanding command per player: the load is a
+  closed loop, so the measured ceiling combines commit latency with driver
+  concurrency. Many rooms in one process, or more players per room, were not
+  measured.
+- No slow-reader eviction happened in these runs: the stalled spectator's
+  updates fit in the kernel socket buffers. Eviction is proven by the
+  actor-level test in `crates/server/tests/ws.rs`, not by this campaign.
+- The slow-reader burst counts toward that scenario's latency percentiles.
+- Home-directory paths in the published results were replaced with `~` after
+  the run, with the same rule the runner now applies itself.
