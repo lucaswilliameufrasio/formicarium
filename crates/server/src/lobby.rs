@@ -102,6 +102,8 @@ pub(super) struct SocketState {
     pub next_client_id: Arc<AtomicU64>,
     pub metrics: Arc<Metrics>,
     pub rate: u32,
+    /// Largest batch the room may broadcast at once.
+    pub batch_events: usize,
     generation: Arc<AtomicU64>,
     epoch: u64,
     expires: u64,
@@ -294,6 +296,7 @@ async fn ws(
         next_client_id: l.next,
         metrics: l.metrics.clone(),
         rate: l.rate,
+        batch_events: l.batching.max_events,
         generation: r.generation.clone(),
         epoch: r.generation.load(Ordering::Acquire),
         expires,

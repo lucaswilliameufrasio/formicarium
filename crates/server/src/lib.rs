@@ -1327,7 +1327,15 @@ async fn health() -> Json<serde_json::Value> {
 
 async fn handle_socket(socket: WebSocket, state: lobby::SocketState, role: ClientRole) {
     let (mut sink, mut stream) = socket.split();
-    let capacity = state.config.outbound_queue.max(1);
+    // One committed batch is broadcast at once, so the queue holds a full batch
+    // (plus a held rejection) on top of the configured slow-reader slack.
+    // Without this, every batch larger than outbound_queue evicted fast clients.
+    let capacity = state
+        .config
+        .outbound_queue
+        .max(1)
+        .saturating_add(state.batch_events)
+        .saturating_add(1);
     let (outbound_tx, mut outbound_rx) = mpsc::channel::<ServerMessage>(capacity);
     let client_id = state.next_client_id.fetch_add(1, Ordering::Relaxed);
     if state

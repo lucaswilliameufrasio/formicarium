@@ -484,3 +484,35 @@ async fn two_players_spectator_conflict_reconnect_and_authorization() {
     server_task.abort();
     let _ = server_task.await;
 }
+
+/// A pipelined burst is committed as large batches and each batch is broadcast
+/// at once. Fast clients must receive every update instead of being evicted
+/// as slow readers because one batch exceeds `outbound_queue`.
+#[tokio::test]
+async fn batched_burst_reaches_fast_clients_without_eviction() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server_task = tokio::spawn(async move {
+        serve(listener, SessionConfig::default()).await.unwrap();
+    });
+    let mut p1 = connect(addr, "role=player&id=1").await;
+    let mut p2 = connect(addr, "role=player&id=2").await;
+    assert_eq!(recv_json(&mut p1).await["type"], "snapshot");
+    assert_eq!(recv_json(&mut p2).await["type"], "snapshot");
+    let burst = 40;
+    for _ in 0..burst {
+        send_json(
+            &mut p1,
+            json!({"type": "command", "action": "propose_transfer", "to": 2, "amount": 1}),
+        )
+        .await;
+    }
+    for ws in [&mut p1, &mut p2] {
+        for version in 1..=burst {
+            let message = recv_json(ws).await;
+            assert_eq!(message["type"], "update", "{message}");
+            assert_eq!(message["version"], version);
+        }
+    }
+    server_task.abort();
+}
