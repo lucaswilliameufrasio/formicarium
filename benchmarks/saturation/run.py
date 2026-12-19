@@ -15,7 +15,6 @@ import math
 import os
 import platform
 import shutil
-import socket
 import subprocess
 import sys
 import time
@@ -246,7 +245,6 @@ def collect_metadata(repo_root, args):
         "collected_at_utc": utc_now(),
         "git_sha": git_sha.get("stdout", "").strip() or None,
         "git_working_tree_dirty": bool(git_status.get("stdout", "").strip()),
-        "hostname": socket.gethostname(),
         "cpu": read_cpu_info(),
         "memory": read_mem_info(),
         "os": {

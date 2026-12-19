@@ -13,7 +13,7 @@ dependency-free SVG charts in `charts/`.
 - Base commit: `223f2e1998562b63e4e90c4e6faed9d8a0342ff4` (`git_working_tree_dirty=true`
   only because this new `benchmarks/saturation/` directory was untracked during the run).
 - Collected at (UTC): `2026-12-17T15:37:07Z` (see `summary.json` for exact probe data).
-- Host: `ursoc`, AMD Ryzen 9 7900 12-Core Processor (12 physical cores, 24 logical CPUs),
+- Host: AMD Ryzen 9 7900 12-Core Processor (12 physical cores, 24 logical CPUs),
   63390.6 MiB `MemTotal` from `/proc/meminfo`.
 - OS/kernel: CachyOS, kernel `7.3.4-1-cachyos`, Linux x86_64.
 - Rust: `rustc 1.100.1 (20ddd0171 2026-11-25)`; Python: `3.15.3`.

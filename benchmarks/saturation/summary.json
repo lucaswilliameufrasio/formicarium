@@ -160,7 +160,6 @@
     },
     "git_sha": "223f2e1998562b63e4e90c4e6faed9d8a0342ff4",
     "git_working_tree_dirty": true,
-    "hostname": "ursoc",
     "memory": {
       "MemAvailable_kb": 25798016,
       "MemAvailable_mib": 25193.4,
