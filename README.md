@@ -17,7 +17,9 @@ compares five synchronization strategies (polling, LISTEN/NOTIFY, individual Kyb
 Kyber and a non-durable in-memory reference) under identical seeded traces, including sparse,
 hotspot, complex aggregate, slow-reader and reconnect scenarios. The [saturation pilot](benchmarks/saturation/README.md)
 publishes the reproducible campaign runner, raw runs, charts, first unhealthy steps and
-limitations for the five strategies.
+limitations for the five strategies. The [game-server load campaign](benchmarks/game-server/README.md)
+drives the real room-scoped WebSocket server with a seeded mixed workload, slow spectator,
+bounded saturation thresholds, resource/latency metrics and durable kill/restart recovery.
 
 ## Run the authoritative session server
 
