@@ -226,7 +226,11 @@ An interrupted connection may lose the confirmation of a committed command:
 reconnect and inspect the snapshot before retrying. Between checkpoints, the
 events after the latest checkpoint are verified only by replay, not by a stored
 audit until compaction replays them against the next one. There is no automatic
-failover or offline tick catch-up. Kyber remains a lab dependency; room commits use PostgreSQL directly.
+failover or offline tick catch-up. Every room in a process commits through one
+shared PostgreSQL connection, so commits from different rooms queue on a single
+backend. Group commit keeps that queue short, but it sets a process-wide ceiling:
+about 360–480 commits/s, or 5,200–7,100 commands/s with 16 or 63 rooms, in
+`benchmarks/game-server` (#19). Kyber remains a lab dependency; room commits use PostgreSQL directly.
 
 ## Economy
 

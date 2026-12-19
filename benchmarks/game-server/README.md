@@ -59,6 +59,10 @@ unexpected rejections.
 
 ## Workload and scenarios
 
+`run.py` runs the scenarios below on one room. The multi-room scenario with
+real slow-reader evictions is `scale.py`, described in the milestone 05
+section.
+
 - **`mixed`**: two player connections + fast spectator. Deterministic bootstrap
   sends a simultaneous conflicting claim (exactly one success and one
   `conflict`), a `propose_transfer` accepted by player 2, a proposal rejected
@@ -342,6 +346,170 @@ The first attempt at this measurement found a real defect: a batch larger than
 `outbound_queue` (8) was broadcast at once and evicted every client, so client
 queues now hold one full batch on top of it (`3d77e26`).
 
+## Milestone 05: many rooms, real evictions and the 04 baseline (#19)
+
+### Multi-room scenario (`scale.py`)
+
+`scale.py` starts the same server command as `run.py` (demo mode, 500 ms ticks,
+bots) and holds ROOMS rooms in that one process. Each room gets:
+
+- two player connections that send seeded commands at a paced rate with up to
+  16 in flight each: they answer proposals addressed to them (30 % accept,
+  70 % reject) and otherwise propose a transfer of 1–5 to the other player.
+  Claims stay in `run.py`, because a 16-region map fills in seconds and then
+  only yields conflicts;
+- four fast spectators that read every update and must see contiguous
+  versions;
+- one slow reader that reads its snapshot and then stops reading.
+
+The driver spreads rooms over up to 12 worker processes and records each
+worker's CPU. A step where a worker used 90 % of a core or more is flagged as
+driver-bound. A step is healthy only if it meets the `run.py` thresholds
+(p95 ≤ 250 ms, unexpected rejections ≤ 1 %, achieved/offered ≥ 0.70, no
+timeouts, no protocol errors) and if:
+
+- every slow reader was evicted: the client saw its socket close and
+  `atlas_evictions_total` grew by exactly the number of rooms, so no fast client
+  was evicted;
+- no fast spectator missed a version or was closed;
+- every player and spectator caught up with a fresh snapshot taken after the
+  load.
+
+The server allows 64 rooms per process, and demo mode already creates
+`default`, so the largest step drives 63 rooms (64 held by the process). The
+server runs with `FORMICARIUM_CONNECTIONS=4096`, recorded in each summary.
+
+**A slow reader that really stops.** Getting an eviction took two client-side
+changes in `wire.py`, and they explain why the 04 campaign never saw one:
+
+- The asyncio transport keeps pulling bytes off the socket into its own buffer,
+  about 128 KiB, whether or not anyone calls `recv`. The 04 slow reader was
+  therefore still reading. `pause_reading()` stops that.
+- On loopback the MSS is about 64 KB, and Linux sizes the server's send buffer
+  from it: a non-reading spectator absorbed about 12,800 updates (some 1.8 MB)
+  before the server saw backpressure, while a 04 run sent at most about 4,000.
+  The slow reader now advertises an MSS of 536 bytes (`TCP_MAXSEG` before
+  connecting), as a slow remote client would, and is evicted after about 250
+  updates.
+
+`run.py`'s slow reader is unchanged so that its results stay comparable with
+the 04 baseline.
+
+```sh
+mise x -- cargo build --release -p server --locked
+mise x -- python3 benchmarks/game-server/scale.py --rooms 1,4,16,63 \
+  --room-rates 100,400,1000 --output-dir benchmarks/game-server/results/05/run-a/scale-memory
+# FORMICARIUM_DATABASE_URL exported beforehand, pointing at an empty database
+mise x -- python3 benchmarks/game-server/scale.py --rooms 1,4,16,63 \
+  --room-rates 100,400,1000 --require-durable \
+  --output-dir benchmarks/game-server/results/05/run-a/scale-postgres
+# The 04 campaign, same commands as the baseline:
+mise x -- python3 benchmarks/game-server/run.py --profile full \
+  --intervals-ms 50,20,10,5,2,1 --scenarios mixed,slow_reader \
+  --output-dir benchmarks/game-server/results/05/run-a/memory
+mise x -- python3 benchmarks/game-server/run.py --profile full \
+  --intervals-ms 50,20,10,5,2,1 --require-durable \
+  --output-dir benchmarks/game-server/results/05/run-a/postgres
+# repeated with run-b
+```
+
+### Results (2026-12-19)
+
+Two complete runs, `results/05/run-a` and `results/05/run-b`, at the clean
+revision `d7e3e4c` (`git_working_tree_dirty: false` in every summary), on the
+same host as the baseline: AMD Ryzen 9 7900, 64 GB RAM, CachyOS with Linux
+7.3.4, Rust 1.100.1, Python 3.15.3, PostgreSQL 19.0 in rootless Docker Compose
+with default durability, database recreated before each PostgreSQL part. Each
+scale step is one 5 s execution on a fresh server; the 04 campaign keeps its
+warmup plus two repetitions. Scale raw records are gzip-compressed
+(`raw/*.json.gz`) because they keep every latency sample; summaries, CSV and SVG
+charts are plain text. Each cell shows `run-a / run-b`.
+
+**Memory, scale.** Every step was healthy in both runs, every slow reader was
+evicted (1, 4, 16 and 63 evictions, matching the room count) and no fast client
+was harmed:
+
+| Rooms | Offered cmd/s | Achieved cmd/s | p50 ms | p95 ms | p99 ms | Server CPU % | Peak RSS MiB | Driver CPU % |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1,000 | 1,000 / 1,000 | 0.23 / 0.21 | 0.39 / 0.32 | 0.57 / 0.38 | 7 / 6 | 7.3 | 17 / 15 |
+| 4 | 4,000 | 4,000 / 4,000 | 0.24 / 0.26 | 0.39 / 0.43 | 0.50 / 0.71 | 26 / 28 | 10.5 | 17 / 19 |
+| 16 | 16,000 | 15,997 / 15,997 | 0.38 / 0.37 | 0.68 / 0.64 | 0.96 / 0.87 | 99 / 102 | 23.0 | 34 / 33 |
+| 63 | 6,300 | 6,297 / 6,298 | 1.18 / 1.16 | 1.82 / 1.80 | 2.26 / 2.25 | 44 / 43 | 71.4 | 10 / 10 |
+| 63 | 25,200 | 25,195 / 25,194 | 1.16 / 1.18 | 1.99 / 2.10 | 2.60 / 2.65 | 139 / 135 | 71.4 | 41 / 42 |
+| 63 | 63,000 | 62,979 / 62,981 | 1.43 / 1.22 | 3.04 / 2.42 | 5.00 / 3.79 | 315 / 316 | 71.4 | 88 / 86 |
+
+No saturation was found in memory: 63 rooms at 63,000 offered commands/s used
+about three cores of server CPU with p99 under 5 ms. The busiest driver worker
+reached 86–88 % of a core there, just under the driver-bound flag, so treat
+63,000 commands/s as a lower bound set by the driver. Memory grows with rooms
+and connections (about 1 MiB per room with its seven sockets), not with load.
+
+**PostgreSQL, scale.** All rooms share one database connection. Every slow
+reader was evicted in every step of both runs:
+
+| Rooms | Offered cmd/s | Achieved cmd/s | p50 ms | p95 ms | Events/commit | Room commit ms | Healthy |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 1 | 100 | 100 / 100 | 4.4 / 5.5 | 7.8 / 12.1 | 1.0–1.1 | 3.0 / 3.9 | yes / yes |
+| 1 | 1,000 | 1,000 / 1,000 | 4.7 / 4.2 | 8.1 / 8.2 | 2.6–3.1 | 3.0 / 2.6 | yes / yes |
+| 4 | 400 | 400 / 400 | 10.8 / 11.8 | 17.7 / 21.9 | 1.0–1.1 | 7.3 / 8.1 | yes / yes |
+| 4 | 4,000 | 3,999 / 3,999 | 18.1 / 15.3 | 30.7 / 27.2 | 9.9–11.3 | 11.4 / 10.0 | yes / yes |
+| 16 | 1,600 | 1,600 / 1,600 | 55.9 / 52.6 | 112.8 / 74.9 | 3.6–3.9 | 38.2 / 35.4 | yes / yes |
+| 16 | 6,400 | 6,060 / 5,421 | 77.5 / 83.0 | 115.0 / 126.0 | 15.5–15.8 | 41.4 / 47.0 | yes / yes |
+| 16 | 16,000 | 5,217 / 6,118 | 95.9 / 75.8 | 127.5 / 125.7 | 15.8–15.9 | 49.1 / 42.1 | no / no |
+| 63 | 6,300 | 6,205 / 6,298 | 280 / 217 | 353 / 289 | 13.5–15.2 | 156 / 137 | no / no |
+| 63 | 25,200 | 6,890 / 6,856 | 293 / 303 | 363 / 340 | 15.1–15.6 | 146 / 147 | no / no |
+| 63 | 63,000 | 7,112 / 5,347 | 285 / 392 | 361 / 476 | 14.8–15.3 | 143 / 180 | no / no |
+
+Offered load is for the whole process. Every step is in `summary.csv`.
+
+**04 campaign rerun.** In memory every step up to 2,000 offered commands/s was
+healthy in both runs (p95 ≤ 0.43 ms, about 7 MiB RSS), the same lower bound as
+the baseline. With PostgreSQL:
+
+| Scenario | Offered cmd/s | 04 achieved cmd/s | 05 achieved cmd/s | 05 p50 ms | 05 p95 ms | 05 p99 ms | 05 healthy |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| mixed | 400 | 381 / 400 | 400 / 400 | 2.55 / 2.27 | 6.31 / 5.34 | 10.2 / 8.0 | yes / yes |
+| mixed | 1,000 | 390 / 534 | 591 / 655 | 3.51 / 2.08 | 6.69 / 6.00 | 8.1 / 10.2 | no / no |
+| mixed | 2,000 | 393 / 458 | 604 / 699 | 3.48 / 2.13 | 6.18 / 5.85 | 7.9 / 7.7 | no / no |
+| slow_reader | 400 | 367 / 380 | 400 / 395 | 2.95 / 2.68 | 5.79 / 7.25 | 7.9 / 8.9 | yes / yes |
+| slow_reader | 1,000 | 446 / 429 | 465 / 676 | 3.66 / 2.17 | 7.75 / 5.89 | 11.2 / 7.6 | no / no |
+
+Recovery was exact in both runs: SIGKILL and restart restored version 22 with
+identical owners, stockpiles and proposals.
+
+### Did the PostgreSQL ceiling move?
+
+Yes, and it moved from the room to the process:
+
+- **One room.** With commands in flight, one room is now healthy at 1,000
+  offered commands/s (p95 8 ms); at 04 it saturated between 400 and 1,000.
+  Group commit (#17) puts every queued command into the same commit, so batches
+  grow with load (2.6–3.1 events per commit at 1,000 commands/s) instead of the
+  room waiting for one commit per command. Event-only commits (#16) keep each
+  commit at about 2.5–3 ms whatever the room holds.
+- **The closed-loop 04 campaign** still fails at 1,000 offered commands/s,
+  because two players with one command outstanding each cannot exceed about
+  two commands per commit round trip. Its plateau rose from 390–534 to 465–699
+  commands/s, and slow_reader's p99 fell from 86–98 ms to 7.6–11.2 ms at 1,000
+  offered, because commits no longer carry the open proposals and the rooms
+  of earlier executions no longer accumulate in the database (#17).
+- **Many rooms.** The process-wide ceiling is now about 5,200–7,100 commands/s
+  (5,300–7,500 committed events/s), the same with 16 or 63 rooms. That is
+  360–480 commits per second of about 15 events: one commit at a time, about
+  2.5 ms each. Every room's actor shares one `tokio_postgres` connection, so
+  their commits queue on a single backend and the commit time each room sees
+  grows with the number of rooms (3 ms for one, 35–49 ms for 16, 137–180 ms
+  for 63). Server CPU stays at 25–36 %, so the server is waiting, not working.
+  More database connections (a pool, or one per group of rooms) are the next
+  step; this milestone did not change that.
+
+**Variance.** Memory results differ between runs by tenths of a millisecond.
+With PostgreSQL, p95 at low load differs by up to 15 ms (run-a's first steps
+ran right after the database was created) and the saturated steps vary by
+about 20 % (5,217–6,118 commands/s for 16 rooms at 16,000 offered, 5,347–7,112
+for 63 rooms at 63,000). The 04 campaign's plateau moved between 465 and 699
+commands/s. Treat ceilings as ranges.
+
 ## Limits
 
 - Local loopback, single-host measurements; Python scheduler/GC and host
@@ -361,13 +529,16 @@ queues now hold one full batch on top of it (`3d77e26`).
   server metric delta and reconnect convergence rather than assuming eviction.
 - No TLS, external authentication, or production database provisioning is
   performed by the runner.
-- One room, two players and one outstanding command per player: the load is a
-  closed loop, so the measured ceiling combines commit latency with driver
-  concurrency. Many rooms in one process, or more players per room, were not
-  measured.
-- No slow-reader eviction happened in these runs: the stalled spectator's
-  updates fit in the kernel socket buffers. Eviction is proven by the
-  actor-level test in `crates/server/tests/ws.rs`, not by this campaign.
+- `run.py` uses one room, two players and one outstanding command per player:
+  a closed loop, so its ceiling combines commit latency with driver
+  concurrency. `scale.py` covers many rooms and commands in flight, but still
+  has two players per room (the demo configuration) and one server process.
+- `run.py`'s slow reader never stops reading at the TCP level (see the #19
+  section), so it is never evicted. `scale.py` proves eviction; its slow reader
+  advertises a small MSS, which is how it reaches backpressure on loopback.
+- The scale driver is pure Python: at 63 rooms and 63,000 offered commands/s
+  its busiest worker used 86–88 % of a core, so in-memory results there are a
+  lower bound. Its proposal workload has no claims.
 - The slow-reader burst counts toward that scenario's latency percentiles.
 - Home-directory paths in the published results were replaced with `~` after
   the run, with the same rule the runner now applies itself.
