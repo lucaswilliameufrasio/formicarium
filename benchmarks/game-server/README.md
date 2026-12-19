@@ -273,15 +273,74 @@ measured runs per step (two per campaign):
 | slow_reader | 400 | 16.5–19.4 | 11.0–14.5 |
 | slow_reader | 2000 | 22.5–28.1 | 11.2–21.5 |
 
-Commits are cheaper at high load and in the slow_reader scenario, but the
-slow_reader commits remain about twice as slow as mixed ones. That is not the
-open proposals: with 1,000 proposals opened one at a time and nothing else
-running, the server's commit average stays at 2.2 ms
-(`crates/server/tests/commit_flat.py`). The cause is still unexplained and is
-left to the group-commit and multi-room work (#17, #19). Both campaigns stayed
-healthy at 400 offered commands/s and failed the throughput ratio at 1,000; the
-mixed plateau moved from 390–534 to 499–661 commands/s. SIGKILL recovery was
-exact in both. These runs were not added to `results/`.
+Commits are cheaper at high load and in the slow_reader scenario. The
+remaining difference between slow_reader and mixed turned out to be a defect of
+this harness, described next, not of the server.
+
+### Correction: executions shared one database (#17, 2026-12-19)
+
+Every execution started a new server on the same database. Each server
+restored every room left by earlier executions and kept their 500 ms ticks and
+bots running, so later steps competed with a growing number of idle rooms for
+the same connection. Within one campaign the ticks recorded per execution grew
+from 8 to 320 in execution order, and the mean commit time grew with them,
+whatever the offered load. slow_reader runs after mixed, which is why its
+commits looked two to four times slower. The PostgreSQL numbers in the
+2026-12-19 results and in the #16 follow-up above are therefore pessimistic,
+increasingly so for later steps; the in-memory numbers are unaffected.
+
+Since `c7712c8` the runner gives each execution its own schema through the
+server's `FORMICARIUM_DATABASE_SCHEMA` (kept across the recovery restart) and
+records `atlas_rooms`, which is 2 in every execution (the benchmark room and the
+demo `default` room). Four PostgreSQL campaigns at `c7712c8`, two with
+`FORMICARIUM_BATCH_MAX=1` and two with 64, then gave the same commit time in
+both scenarios, 2.2–5.2 ms in every step below 2,000 offered commands/s. All
+four were healthy at 400 offered commands/s and failed the throughput ratio at
+1,000 (one `BATCH_MAX=1` run passed at 1,000 in slow_reader), with 439–733
+achieved commands/s at 1,000. Recovery was exact in all four. Three of them
+record a dirty tree because the server README and `pipeline.py` were edited
+while they ran; the binary and the runner were those of `c7712c8`. These runs
+were not added to `results/`.
+
+That ceiling belongs to the closed loop, not to the server: two players with
+one outstanding command each cannot exceed about two commands per commit round
+trip, and a batch never holds more than about two events (1.00–1.07 events per
+commit), so batch size makes no difference here.
+
+### Group commit with open windows (`pipeline.py`)
+
+`pipeline.py` lets each of the two players keep up to `--windows` proposals in
+flight and accept every proposal addressed to it, on a fresh schema per
+setting, with the demo server and no ticks or bots. Two runs at the clean
+revision `332f94d`, 5 s per setting, are in `results/pipeline/`:
+
+```sh
+# FORMICARIUM_DATABASE_URL exported beforehand, pointing at an empty database
+uv run benchmarks/game-server/pipeline.py --windows 1,8,32 --batch-max 1,8,64 \
+  --batch-wait-ms 0,2 --seconds 5 --output benchmarks/game-server/results/pipeline/run-a.json
+```
+
+| Window | `BATCH_MAX` | Wait ms | Events/s | Events/commit | Commit ms | Proposal p50 ms | p99 ms |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1 | 0 | 378–447 | 1.0 | 2.2–2.6 | 8.0–10.0 | 15.2–18.0 |
+| 1 | 64 | 0 | 723–759 | 2.0 | 2.6–2.8 | 4.0–5.8 | 9.8–10.0 |
+| 1 | 64 | 2 | 614–657 | 4.0 | 2.7–3.4 | 6.0 | 8.1–14.9 |
+| 8 | 1 | 0 | 401–406 | 1.0 | 2.5 | 74–78 | 110–118 |
+| 8 | 64 | 0 | 4,902–5,737 | 16.0 | 2.8–3.2 | 5.6–6.0 | 8.1–11.2 |
+| 32 | 1 | 0 | 368–431 | 1.0 | 2.3–2.7 | 284–334 | 422–492 |
+| 32 | 8 | 0 | 2,353–3,182 | 8.0 | 2.5–3.4 | 40–54 | 60–104 |
+| 32 | 64 | 0 | 14,111–15,366 | 56.5–56.6 | 3.6–3.9 | 7.5–7.7 | 12.2–19.1 |
+| 32 | 64 | 2 | 14,727–15,867 | 64.0 | 3.9–4.1 | 7.2–7.4 | 10.9–13.6 |
+
+Without batching the room is bound to one commit per round trip (about 400
+events/s) and extra in-flight commands only add queueing delay. With batching,
+throughput grows with the number of queued commands while the commit time
+barely moves. The batch cap matters: 8 events per batch reached only a fifth of
+the throughput of 64 at window 32. The optional wait trades latency for fuller
+batches and gains nothing measurable under load, so it stays at 0 by default.
+The first attempt at this measurement found a real defect: a batch larger than
+`outbound_queue` (8) was broadcast at once and evicted every client, so client
+queues now hold one full batch on top of it (`3d77e26`).
 
 ## Limits
 

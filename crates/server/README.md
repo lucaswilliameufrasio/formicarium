@@ -88,7 +88,11 @@ acquires a database advisory lock, applies `migrations/001_rooms.sql`, then ever
 later migration not yet listed in `atlas_migrations`, and restores every room
 before starting its timers. Each migration and its bookkeeping row run in one
 transaction, so an interrupted startup leaves the schema before or after it.
-Run one server per database.
+Run one server per database, or set `FORMICARIUM_DATABASE_SCHEMA` (lowercase
+letters, digits and underscores, at most 48 bytes) to keep a server's tables in
+that schema, created if missing. The lock then covers only that schema, so
+isolated worlds can share one database. `atlas_rooms` counts the rooms the
+process holds, including restored ones.
 After a crash PostgreSQL may keep the dead process's backend, and its lock, for a
 moment. The server therefore retries the lock every 200 ms for up to
 `FORMICARIUM_LOCK_WAIT_MS` (default 15000) before failing with
@@ -112,6 +116,39 @@ own average (`atlas_commit_microseconds_total / atlas_commits_total`) stayed at
 `tests/commit_flat.py`). The store-level test
 `commit_time_does_not_grow_with_open_proposals` measures the same at the SQL
 call: 2.0–3.0 ms now, against 3.4–5.4 ms growing to 6.5–8.0 ms before.
+
+**Group commit.** A room actor still applies commands one at a time, in queue
+order. After the first command it takes whatever is already queued (and, if
+`FORMICARIUM_BATCH_WAIT_MS` is above 0, waits up to that long for more, 0–1000,
+default 0) until the batch holds `FORMICARIUM_BATCH_MAX` events (1–1048576,
+default 64), then commits the whole batch in the statement above. Only after
+that commit does it broadcast the batch's updates, in order, and release the
+replies owed to timers. Each update carries the player's private view as it was
+right after that event, not after the whole batch. A rejected command does not
+write anything: if no batch is open its error is sent at once; if it was judged
+against events of the open batch (for example a claim that lost to an
+uncommitted claim), the error is held and sent right after the batch commits, so
+no client learns about state that might not persist. Registering a client,
+audits, statistics and checkpoints close the open batch first, so snapshots
+always show committed state. If the commit fails, nothing from the batch is
+broadcast or acknowledged, held errors are dropped and the actor stops as
+before. `atlas_committed_events_total / atlas_commits_total` is the mean batch
+size. `FORMICARIUM_BATCH_MAX=1` restores one commit per accepted command.
+
+Each client queue holds the configured `outbound_queue` messages plus one full
+batch and one held rejection, because a batch is broadcast at once; without that
+slack, the first large batch evicted every fast client as a slow reader.
+
+With two players that each keep up to 32 proposals in flight and accept the
+other's proposals (`benchmarks/game-server/pipeline.py`, PostgreSQL 19 on the
+same host, two runs at `332f94d`), the room committed 14,111–15,867 events/s
+with batches of 56–64 events, against 368–431 events/s with
+`FORMICARIUM_BATCH_MAX=1`. The mean commit stayed at 3.6–4.1 ms and the
+proposer's p50 latency fell from 284–334 ms to 7.2–7.7 ms. A 2 ms wait barely
+changes throughput under load and adds latency when each client has a single
+command in flight, so the default is 0. With one outstanding command per client
+batches hold at most two events, which is why the closed-loop campaign in
+`benchmarks/game-server` shows no difference between batch sizes.
 
 **Restore.** Recovery takes the newest checkpoint, rebuilds the room from its
 snapshot, checks that the snapshot fits the room's configuration and matches its
