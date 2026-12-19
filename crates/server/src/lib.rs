@@ -1293,7 +1293,18 @@ pub async fn serve(listener: TcpListener, config: SessionConfig) -> Result<(), S
     }
     let session = spawn_session(config.clone())?;
     let app = router(session, config);
-    axum::serve(listener, app)
+    axum::serve(low_latency(listener), app)
         .await
         .map_err(|error| format!("server failed: {error}"))
+}
+
+/// Disable Nagle's algorithm on accepted sockets. Small WebSocket frames
+/// otherwise wait for delayed ACKs (~40 ms on Linux), which dominated p95.
+pub fn low_latency(
+    listener: TcpListener,
+) -> impl axum::serve::Listener<Io = tokio::net::TcpStream, Addr = std::net::SocketAddr> {
+    use axum::serve::ListenerExt;
+    listener.tap_io(|stream| {
+        let _ = stream.set_nodelay(true);
+    })
 }

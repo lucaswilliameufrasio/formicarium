@@ -80,13 +80,27 @@ pub(super) async fn connect(url: &str) -> Result<(Arc<Pg>, u64), String> {
     tokio::spawn(async move {
         let _ = connection.await;
     });
-    if !db
-        .query_one("SELECT pg_try_advisory_lock(6420019)", &[])
-        .await
-        .map_err(error)?
-        .get::<_, bool>(0)
-    {
-        return Err("another Atlas server owns this database".into());
+    // After a crash, PostgreSQL may keep the previous backend (and its
+    // advisory lock) alive until it notices the dead client. Wait a bounded
+    // time instead of failing the restart; a live owner still blocks startup.
+    let wait_ms: u64 = std::env::var("FORMICARIUM_LOCK_WAIT_MS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(15_000);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(wait_ms);
+    loop {
+        let locked = db
+            .query_one("SELECT pg_try_advisory_lock(6420019)", &[])
+            .await
+            .map_err(error)?
+            .get::<_, bool>(0);
+        if locked {
+            break;
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err("another Atlas server owns this database".into());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     }
     db.batch_execute(include_str!("../migrations/001_rooms.sql"))
         .await

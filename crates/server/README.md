@@ -86,6 +86,10 @@ Create the database once. Repeat only the final command to resume. The
 connection uses PostgreSQL's plaintext local transport. On startup the server
 acquires a database advisory lock, applies `migrations/001_rooms.sql` idempotently,
 and replays every room before starting its timers. Run one server per database.
+After a crash PostgreSQL may keep the dead process's backend, and its lock, for a
+moment. The server therefore retries the lock every 200 ms for up to
+`FORMICARIUM_LOCK_WAIT_MS` (default 15000) before failing with
+`another Atlas server owns this database`. A live owner still blocks startup.
 Each accepted command, tick or bot batch updates the version and audit and
 appends its events in a single SQL statement guarded by the previous version.
 The ordered owner vector has one slot per region. Recovery regenerates the world
@@ -216,7 +220,9 @@ conflict. Each connection has a bounded outbound `mpsc` queue
 (`SessionConfig::outbound_queue`, default 8 messages). Broadcasts use non-blocking
 `try_send`; if a client's queue is full, the server drops that client from the
 broadcast set and counts a slow-reader eviction instead of growing memory. The
-WebSocket writer also has a 2-second send timeout.
+WebSocket writer also has a 2-second send timeout. Accepted sockets set
+`TCP_NODELAY`: without it, small update frames waited for Linux delayed ACKs and
+added about 40 ms to the command p95 in the load campaign.
 
 Reconnect by opening a new WebSocket with the same role. The server always answers
 with a fresh authoritative `snapshot` at the current version; replacing local state

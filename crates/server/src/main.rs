@@ -111,7 +111,7 @@ async fn main() {
             process::exit(1)
         });
     println!("listening on {local}");
-    if let Err(error) = axum::serve(listener, app).await {
+    if let Err(error) = axum::serve(server::low_latency(listener), app).await {
         eprintln!("formicarium-server: {error}");
         process::exit(1);
     }
