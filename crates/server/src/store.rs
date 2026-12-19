@@ -13,7 +13,7 @@ mod tests {
     }
 
     async fn store(url: &str, room: &str, checkpoint_every: u64) -> Store {
-        let (db, _) = connect(url).await.unwrap();
+        let (db, _) = connect(url, None).await.unwrap();
         Store {
             db,
             room: format!("{room}{}", std::process::id()),
@@ -58,6 +58,14 @@ mod tests {
         assert_eq!(b.view(1).level, 2);
         assert_eq!(b.view(2).level, 0);
         assert!(replay(&mut b, vec![Event::Tick { tick: 45 }]).is_err());
+    }
+
+    #[test]
+    fn schema_names_are_restricted() {
+        assert!(valid_schema("gs_0a1b") && valid_schema("_x"));
+        for bad in ["", "Upper", "1abc", "a-b", "a;drop", &"a".repeat(49)] {
+            assert!(!valid_schema(bad), "{bad}");
+        }
     }
 
     #[test]
@@ -255,7 +263,7 @@ mod tests {
         let sep = if url().contains('?') { '&' } else { '?' };
         let scoped = format!("{}{sep}options=-c%20search_path%3D{schema}", url());
         let store = Store {
-            db: connect(&scoped).await.unwrap().0,
+            db: connect(&scoped, None).await.unwrap().0,
             room: "good".into(),
             checkpoint_every: 256,
         };
@@ -471,6 +479,44 @@ mod tests {
         assert!(matches!(reply, Some(ServerMessage::Error { .. })));
     }
 
+    #[tokio::test]
+    #[ignore = "requires isolated FORMICARIUM_TEST_DATABASE_URL"]
+    async fn schemas_isolate_worlds_in_one_database() {
+        let _guard = PG.lock().await;
+        let names = [
+            format!("iso_a_{}", std::process::id()),
+            format!("iso_b_{}", std::process::id()),
+        ];
+        // Both owners hold their schema's lock at the same time.
+        let a = connect(&url(), Some(&names[0])).await.unwrap().0;
+        let b = connect(&url(), Some(&names[1])).await.unwrap().0;
+        let store = Store {
+            db: a.clone(),
+            room: "only_a".into(),
+            checkpoint_every: 256,
+        };
+        store
+            .create(
+                &SessionState::new(Default::default()).unwrap(),
+                r#"{"host":"","invitations":{},"sessions":{}}"#,
+            )
+            .await
+            .unwrap();
+        let count = |db: Arc<Pg>| async move {
+            db.query_one("SELECT count(*) FROM atlas_rooms", &[])
+                .await
+                .unwrap()
+                .get::<_, i64>(0)
+        };
+        assert_eq!((count(a.clone()).await, count(b.clone()).await), (1, 0));
+        b.batch_execute(&format!(
+            "DROP SCHEMA {} CASCADE; DROP SCHEMA {} CASCADE",
+            names[0], names[1]
+        ))
+        .await
+        .unwrap();
+    }
+
     /// Prints the commit latency the server records; run with --nocapture.
     #[tokio::test]
     #[ignore = "requires isolated FORMICARIUM_TEST_DATABASE_URL"]
@@ -530,7 +576,23 @@ fn error(e: tokio_postgres::Error) -> String {
         .unwrap_or_else(|| "database unavailable".into())
 }
 
-pub(super) async fn connect(url: &str) -> Result<(Arc<Pg>, u64), String> {
+/// A schema name the server may create and select: lowercase, at most 48 bytes.
+fn valid_schema(name: &str) -> bool {
+    let mut chars = name.chars();
+    name.len() <= 48
+        && chars
+            .next()
+            .is_some_and(|c| c.is_ascii_lowercase() || c == '_')
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// Connect, take the ownership lock and migrate. With `schema`, the server
+/// keeps its tables in that schema (created if missing) and the lock covers
+/// only that schema, so several isolated worlds can share one database.
+pub(super) async fn connect(url: &str, schema: Option<&str>) -> Result<(Arc<Pg>, u64), String> {
+    if schema.is_some_and(|name| !valid_schema(name)) {
+        return Err("invalid FORMICARIUM_DATABASE_SCHEMA".into());
+    }
     let (db, connection) = tokio_postgres::connect(url, NoTls).await.map_err(error)?;
     tokio::spawn(async move {
         let _ = connection.await;
@@ -544,11 +606,21 @@ pub(super) async fn connect(url: &str) -> Result<(Arc<Pg>, u64), String> {
         .unwrap_or(15_000);
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(wait_ms);
     loop {
-        let locked = db
-            .query_one("SELECT pg_try_advisory_lock(6420019)", &[])
-            .await
-            .map_err(error)?
-            .get::<_, bool>(0);
+        let locked = match schema {
+            None => {
+                db.query_one("SELECT pg_try_advisory_lock(6420019)", &[])
+                    .await
+            }
+            Some(name) => {
+                db.query_one(
+                    "SELECT pg_try_advisory_lock(hashtext('atlas:' || $1))",
+                    &[&name],
+                )
+                .await
+            }
+        }
+        .map_err(error)?
+        .get::<_, bool>(0);
         if locked {
             break;
         }
@@ -556,6 +628,13 @@ pub(super) async fn connect(url: &str) -> Result<(Arc<Pg>, u64), String> {
             return Err("another Atlas server owns this database".into());
         }
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    if let Some(name) = schema {
+        db.batch_execute(&format!(
+            "CREATE SCHEMA IF NOT EXISTS {name}; SET search_path TO {name}"
+        ))
+        .await
+        .map_err(error)?;
     }
     db.batch_execute(include_str!("../migrations/001_rooms.sql"))
         .await

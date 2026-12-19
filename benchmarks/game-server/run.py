@@ -294,6 +294,13 @@ RECORDED_SERVER_ENV = (
 )
 
 
+def run_schema(room: str) -> str:
+    """Per-execution PostgreSQL schema. Each server would otherwise restore and
+    keep ticking every room left by earlier executions in the same database,
+    which made later steps slower for reasons unrelated to their load."""
+    return "gs_" + hashlib.sha256(room.encode("utf-8")).hexdigest()[:16]
+
+
 def server_environment() -> dict[str, str]:
     inherited = {key: os.environ[key] for key in RECORDED_SERVER_ENV if key in os.environ}
     return {**inherited, **BENCHMARK_SERVER_ENV}
@@ -379,6 +386,7 @@ def select_metrics_delta(delta: dict[str, float]) -> dict[str, float]:
         "ws",
         "websocket",
         "command",
+        "commit",
         "error",
         "reject",
         "room",
@@ -553,6 +561,7 @@ class ServerProcess:
         self.log_handle: Any = None
         self.started_at_utc: str | None = None
         self.pid: int | None = None
+        self.schema: str | None = None
 
     @property
     def base_url(self) -> str:
@@ -568,7 +577,11 @@ class ServerProcess:
             stdout=self.log_handle,
             stderr=subprocess.STDOUT,
             start_new_session=True,
-            env={**os.environ, **BENCHMARK_SERVER_ENV},
+            env={
+                **os.environ,
+                **BENCHMARK_SERVER_ENV,
+                **({"FORMICARIUM_DATABASE_SCHEMA": self.schema} if self.schema else {}),
+            },
         )
         self.pid = self.process.pid
 
@@ -795,6 +808,8 @@ def execute_load_run(
         seed,
         f"{campaign_nonce}{run_counter}{interval_ms}",
     )
+    if os.environ.get("FORMICARIUM_DATABASE_URL"):
+        server.schema = run_schema(room)
     server_events: list[dict[str, Any]] = []
     started_utc = utc_now()
     t0 = time.monotonic()
@@ -813,6 +828,7 @@ def execute_load_run(
                 "at_utc": server.started_at_utc,
                 "command": server.command,
                 "log_file": log_rel,
+                "database_schema": server.schema,
             }
         )
         health = server.wait_healthy(args.server_start_timeout_ms)
@@ -983,6 +999,8 @@ def execute_recovery_run(
         port,
         out_dir / "logs" / "recovery" / f"{label}-server2.log",
     )
+    # Both instances share one schema: the restart must restore this room only.
+    server1.schema = server2.schema = run_schema(room)
     setup_driver: dict[str, Any] | None = None
     pre_snapshot: dict[str, Any] = {"ok": False, "error": "not captured"}
     post_snapshot: dict[str, Any] = {"ok": False, "error": "not captured"}

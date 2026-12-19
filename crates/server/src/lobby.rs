@@ -151,7 +151,7 @@ async fn create(State(l): State<Lobby>, Json(Name { room }): Json<Name>) -> Api 
         ..Default::default()
     };
     let mut state = SessionState::new(l.config).map_err(|_| StatusCode::BAD_REQUEST)?;
-    state.metrics = l.metrics;
+    state.metrics = l.metrics.clone();
     let store = l.db.map(|db| Store {
         db,
         room: room.clone(),
@@ -164,6 +164,7 @@ async fn create(State(l): State<Lobby>, Json(Name { room }): Json<Name>) -> Api 
     }
     let session =
         start(state, store.clone(), l.batching).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    l.metrics.add("rooms", 1);
     rooms.insert(
         room.clone(),
         Room {
@@ -380,6 +381,7 @@ impl Lobby {
             "checkpoints_total",
             "checkpoints_rejected_total",
             "committed_events_total",
+            "rooms",
         ] {
             metrics.add(key, 0);
         }
@@ -498,7 +500,8 @@ pub async fn durable_application(
         l.batching.max_wait = Duration::from_millis(ms);
     }
     if let Some(url) = url {
-        let (db, runs) = store::connect(url).await?;
+        let schema = std::env::var("FORMICARIUM_DATABASE_SCHEMA").ok();
+        let (db, runs) = store::connect(url, schema.as_deref()).await?;
         l.metrics.add("restarts_total", runs);
         l.db = Some(db.clone());
         let mut restored = Vec::new();
@@ -529,6 +532,7 @@ pub async fn durable_application(
         }
         for (room, store, state, access) in restored {
             let session = start(state, Some(store.clone()), l.batching)?;
+            l.metrics.add("rooms", 1);
             l.rooms.write().await.insert(
                 room,
                 Room {
