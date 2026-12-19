@@ -228,7 +228,7 @@ events after the latest checkpoint are verified only by replay, not by a stored
 audit until compaction replays them against the next one. There is no automatic
 failover or offline tick catch-up. 
 
-**Connection pool.** `FORMICARIUM_DATABASE_POOL` (1–64, default 8) sets how
+**Connection pool.** `FORMICARIUM_DATABASE_POOL` (1–64, default 16) sets how
 many PostgreSQL connections the server opens. Each room is pinned to one of
 them in rotation, so its commits stay ordered while different rooms commit in
 parallel. With one connection, commits from every room queued on a single

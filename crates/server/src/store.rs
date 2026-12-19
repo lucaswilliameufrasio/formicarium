@@ -858,7 +858,7 @@ fn valid_schema(name: &str) -> bool {
 /// keeps its tables in that schema (created if missing) and the lock covers
 /// only that schema, so several isolated worlds can share one database.
 /// Database connections per server unless FORMICARIUM_DATABASE_POOL says otherwise.
-pub(super) const DEFAULT_POOL: usize = 8;
+pub(super) const DEFAULT_POOL: usize = 16;
 
 /// Connect, take the ownership lock and migrate, with a single connection.
 #[cfg(test)]
