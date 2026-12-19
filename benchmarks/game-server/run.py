@@ -286,6 +286,17 @@ def reserve_port() -> int:
 # crates/server/tests/journeys.py. The campaign measures fanout and backlog, so
 # benchmark servers raise it; otherwise the slow-reader burst is closed early.
 BENCHMARK_SERVER_ENV = {"FORMICARIUM_RATE": "100000"}
+# Non-secret tuning variables inherited from the caller and recorded verbatim.
+RECORDED_SERVER_ENV = (
+    "FORMICARIUM_BATCH_MAX",
+    "FORMICARIUM_BATCH_WAIT_MS",
+    "FORMICARIUM_CHECKPOINT_EVERY",
+)
+
+
+def server_environment() -> dict[str, str]:
+    inherited = {key: os.environ[key] for key in RECORDED_SERVER_ENV if key in os.environ}
+    return {**inherited, **BENCHMARK_SERVER_ENV}
 
 
 def build_server_command(binary_display: str, port: int) -> list[str]:
@@ -2404,7 +2415,7 @@ def main(argv: list[str]) -> int:
                 "allow_missing_metrics": args.allow_missing_metrics,
                 "require_durable": args.require_durable,
             },
-            "server_environment": dict(BENCHMARK_SERVER_ENV),
+            "server_environment": server_environment(),
             "server_command_template": [
                 binary_display,
                 "--demo",
