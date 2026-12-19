@@ -159,6 +159,61 @@ checkpoint that fails these checks is logged, counted in
 checkpoint, then to the deterministic genesis state with the full journal, and
 writes a fresh checkpoint before the room starts. A configuration change, a
 journal gap or an event that replays differently stops startup.
+`atlas_restore_microseconds_total` and `atlas_restored_events_total` report the
+time startup spent restoring rooms and how many journal events it replayed.
+
+**Journal compaction.** After a room writes a checkpoint it compacts its journal
+in a background task, never two at once for the same room, without blocking the
+room. It takes the two newest full checkpoints, rebuilds the older one, checks
+it against its stored audit, and replays the journal up to the newer one, whose
+audit was taken from the live room. Only when that matches does it delete the
+journal rows at or below the older checkpoint's version, minus
+`FORMICARIUM_JOURNAL_RETAIN` versions (0 to 2^40, default 0; `all` keeps the
+whole journal). A row holds one committed batch, so retention is rounded to
+whole batches. The delete is a single statement that runs only while a full
+checkpoint at or after the cut exists, so a crash or a lost connection during
+pruning leaves the journal as it was, and the room always keeps a checkpoint
+plus every later event. Commits only add versions above the head, so they never
+conflict with it. A mismatch deletes nothing; it is logged and counted in
+`atlas_compaction_failures_total`. `atlas_compactions_total` and
+`atlas_journal_pruned_events_total` count the rest. Compaction also gives back
+the verification between checkpoints that checkpoints alone dropped: every
+event between two checkpoints is replayed against a live audit before it can
+go. A room migrated from `001_rooms.sql` keeps its whole journal until it has
+two full checkpoints.
+
+Compaction trades the genesis fallback for bounded storage. With a pruned
+journal, recovery needs one valid checkpoint at or after the cut (the older of
+the two is kept, so one corrupted snapshot is still survivable). If every
+remaining checkpoint is invalid, startup stops instead of replaying from
+genesis; set `FORMICARIUM_JOURNAL_RETAIN=all` to keep that fallback. Deleted
+rows free space for PostgreSQL to reuse after (auto)vacuum; the table file does
+not shrink on its own.
+
+Restart against journal length (`tests/restart_time.py`, PostgreSQL 19 on the
+same host, two runs at `2f0feb8`, raw JSON in
+`benchmarks/game-server/results/restart/`). Startup is from spawning the process
+to its `listening` line; restore is `atlas_restore_microseconds_total`:
+
+| Events | Journal | Startup ms | Restore ms | Replayed | Journal rows | Payload |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 10,000 | whole, from checkpoint | 18.5–18.6 | 3.6–3.9 | 0 | 316 | 688 KB |
+| 10,000 | whole, no checkpoint | 26.0–26.3 | 7.5–8.5 | 10,000 | 316 | 688 KB |
+| 10,000 | compacted | 16.4–18.7 | 2.9–3.1 | 0 | 12 | 21 KB |
+| 100,000 | whole, from checkpoint | 13.5–16.2 | 2.6–3.6 | 0 | 3,128 | 7.0 MB |
+| 100,000 | whole, no checkpoint | 53.0–54.0 | 37.0–38.0 | 100,000 | 3,128 | 7.0 MB |
+| 100,000 | compacted | 14.7–15.4 | 2.8 | 0 | 12 | 21 KB |
+| 1,000,000 | whole, from checkpoint | 20.6–26.7 | 3.7–4.7 | 0 | 31,253–31,255 | 70.8 MB |
+| 1,000,000 | whole, no checkpoint | 351–524 | 331–504 | 1,000,000 | 31,253–31,255 | 70.8 MB |
+| 1,000,000 | compacted | 15.0–21.1 | 3.3–5.2 | 0 | 12 | 21 KB |
+
+Since checkpoints, restart no longer depends on journal length, so compaction
+does not make it faster; it bounds what the journal keeps (one checkpoint
+interval of rows, whatever the room's age) and gives up the genesis replay,
+which costs about half a second per million events here. Payload is the
+uncompressed batch text; PostgreSQL compresses large values, so the table on
+disk was 22–33 MB at a million events and, without vacuum, did not shrink
+right after pruning.
 
 **Upgrading from `001_rooms.sql`.** Migration 002 turns each room's stored audit
 into an audit-only checkpoint and drops the per-commit audit column. On the next
@@ -170,8 +225,8 @@ before broadcast; restart the process after restoring database availability.
 An interrupted connection may lose the confirmation of a committed command:
 reconnect and inspect the snapshot before retrying. Between checkpoints, the
 events after the latest checkpoint are verified only by replay, not by a stored
-audit. There is no automatic failover, journal compaction or offline tick
-catch-up. Kyber remains a lab dependency; room commits use PostgreSQL directly.
+audit until compaction replays them against the next one. There is no automatic
+failover or offline tick catch-up. Kyber remains a lab dependency; room commits use PostgreSQL directly.
 
 ## Economy
 
@@ -315,6 +370,10 @@ env FORMICARIUM_TEST_DATABASE_URL=postgres://postgres:local-demo@127.0.0.1:55481
   uv run crates/server/tests/journeys.py
 env FORMICARIUM_DATABASE_URL=postgres://postgres:local-demo@127.0.0.1:55481/atlas_flat \
   uv run crates/server/tests/commit_flat.py target/release/server
+# Restart time against journal length, before and after compaction.
+env FORMICARIUM_DATABASE_URL=postgres://postgres:local-demo@127.0.0.1:55481/atlas_restart \
+  uv run crates/server/tests/restart_time.py target/release/server \
+  --events 10000,100000,1000000 --output restart.json
 ```
 
 `tests/ws.rs` runs real WebSocket clients against an ephemeral server and covers:
@@ -331,10 +390,16 @@ The opt-in PostgreSQL tests in `src/store.rs` cover compare-and-swap commits,
 restoring after a crash between checkpoints, a corrupted snapshot, a snapshot that
 no longer matches its audit, missing checkpoints, pruning to two checkpoints, the
 negative-balance constraint, a journal gap, a configuration mismatch, migrating a
-`001_rooms.sql` database (including a tampered audit that must stop startup) and
-the flat commit latency with up to 1,000 open proposals. They share one database
+`001_rooms.sql` database (including a tampered audit that must stop startup and a
+migration interrupted mid-transaction, which leaves the 001 schema), journal
+compaction (a refused verification, retention, a pruning transaction whose
+backend dies before committing, restoring from either remaining checkpoint and
+refusing genesis once the journal is pruned), compaction on a second connection
+racing 60 commits, and the flat commit latency with up to 1,000 open proposals. They share one database
 lock and run one at a time. `journeys.py` with PostgreSQL also checks that SIGTERM
-exits with code 0 after checkpointing the room at its current version.
+exits with code 0 after checkpointing the room at its current version, and that a
+server checkpointing every 4 versions prunes every journal event up to the older
+checkpoint and still restores the identical room after SIGKILL.
 
 `tests/bots.rs` additionally covers atomic proposal validation/transfers/rejections,
 bots acting with zero human clients, and deterministic replay of a mixed human + bot

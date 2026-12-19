@@ -1,0 +1,108 @@
+{
+ "git_sha": "2f0feb891f66927f1770db6e548d2f4e5c6ccd2c",
+ "git_working_tree_dirty": false,
+ "results": [
+  {
+   "events": 10000,
+   "write_events_per_s": 8845,
+   "rows": [
+    {
+     "restart": "full",
+     "startup_ms": 18.5,
+     "restore_ms": 3.6,
+     "replayed_events": 0,
+     "journal_rows": 316,
+     "journal_payload_bytes": 688102,
+     "journal_table_bytes": 278528
+    },
+    {
+     "restart": "genesis",
+     "startup_ms": 26.3,
+     "restore_ms": 8.5,
+     "replayed_events": 10000,
+     "journal_rows": 316,
+     "journal_payload_bytes": 688102,
+     "journal_table_bytes": 278528
+    },
+    {
+     "restart": "compacted",
+     "startup_ms": 18.7,
+     "restore_ms": 2.9,
+     "replayed_events": 0,
+     "journal_rows": 12,
+     "journal_payload_bytes": 20712,
+     "journal_table_bytes": 286720,
+     "pruned_events": 10000
+    }
+   ]
+  },
+  {
+   "events": 100000,
+   "write_events_per_s": 10012,
+   "rows": [
+    {
+     "restart": "full",
+     "startup_ms": 13.5,
+     "restore_ms": 2.6,
+     "replayed_events": 0,
+     "journal_rows": 3128,
+     "journal_payload_bytes": 6980916,
+     "journal_table_bytes": 2703360
+    },
+    {
+     "restart": "genesis",
+     "startup_ms": 53.0,
+     "restore_ms": 37.0,
+     "replayed_events": 100000,
+     "journal_rows": 3128,
+     "journal_payload_bytes": 6980916,
+     "journal_table_bytes": 2703360
+    },
+    {
+     "restart": "compacted",
+     "startup_ms": 15.4,
+     "restore_ms": 2.8,
+     "replayed_events": 0,
+     "journal_rows": 12,
+     "journal_payload_bytes": 21012,
+     "journal_table_bytes": 2711552,
+     "pruned_events": 100000
+    }
+   ]
+  },
+  {
+   "events": 1000000,
+   "write_events_per_s": 11024,
+   "rows": [
+    {
+     "restart": "full",
+     "startup_ms": 20.6,
+     "restore_ms": 3.7,
+     "replayed_events": 0,
+     "journal_rows": 31255,
+     "journal_payload_bytes": 70809045,
+     "journal_table_bytes": 32595968
+    },
+    {
+     "restart": "genesis",
+     "startup_ms": 351.2,
+     "restore_ms": 330.6,
+     "replayed_events": 1000000,
+     "journal_rows": 31255,
+     "journal_payload_bytes": 70809045,
+     "journal_table_bytes": 32595968
+    },
+    {
+     "restart": "compacted",
+     "startup_ms": 15.0,
+     "restore_ms": 3.3,
+     "replayed_events": 0,
+     "journal_rows": 12,
+     "journal_payload_bytes": 21312,
+     "journal_table_bytes": 32595968,
+     "pruned_events": 1000000
+    }
+   ]
+  }
+ ]
+}
