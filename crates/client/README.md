@@ -35,21 +35,32 @@ mise x -- cargo run --locked -p server -- --addr 127.0.0.1:8080
 python3 crates/client/web/serve.py --host 127.0.0.1 --port 8081
 ```
 
-Open the sessions in separate tabs:
+By default the server requires invitations. Open the lobby at
+<http://127.0.0.1:8081/?lobby>, create a room, generate one single-use invitation per
+player (1 or 2) or spectator, and paste each invitation into **Entrar com convite** in
+a separate browser profile or tab. The host secret and the session token are kept in
+`sessionStorage` per room (`atlas.host.<room>`, `atlas.token.<room>`), never in the URL;
+the Atlas then connects to `/ws?room=<room>` with the WebSocket subprotocols
+`["atlas", token]`. **Revogar todos os acessos** invalidates every invitation and
+session of the room.
+
+For quick local play, start the server with `--demo` (loopback only) and open the
+explicit demo links in separate tabs:
 
 - <http://127.0.0.1:8081/?role=player&id=1> — player 1 (Norte, stockpile 5000)
 - <http://127.0.0.1:8081/?role=player&id=2> — player 2 (Sul, stockpile 4500)
 - <http://127.0.0.1:8081/?role=spectator> — read-only observer
 
-The WebSocket URL defaults to `ws://<page-host>:8080/ws?...` (or `wss://` on HTTPS).
-Pass `&server=host:port` to point the page at another server. For bots on the
-authoritative side, start the server with `--bots --bot-interval-ms 250`.
+Add `&room=<name>` to pick a room (default `default`). The server defaults to
+`<page-host>:8080` (`ws://`, or `wss://` on HTTPS); pass `&server=host:port` to point
+the page elsewhere. For bots on the authoritative side, add
+`--bots --bot-interval-ms 250`.
 
 ## What it does
 
 - Loads the initial authoritative `snapshot`, draws all regions with deterministic
   terrain patterns and ownership fills, and selects a sensible starting region.
-- Keeps a fixed inspector with terrain, population, expansion cost, owner, treasury,
+- Keeps a fixed inspector with terrain, expansion cost, owner, treasury,
   neighbours and the player's current legal neutral targets. Legal targets are also
   outlined in amber dashed borders on the map.
 - Submits `claim` commands only for legal targets while live. A pending claim is
@@ -62,8 +73,14 @@ authoritative side, start the server with `--bots --bot-interval-ms 250`.
   about once per second. A new snapshot replaces local state, clears stale errors and
   pending claims, preserves the selected region when it still exists, and announces
   `Reconectado · estado sincronizado na versão N.`
-- Keeps spectators read-only: no private stockpile, no legal targets and no expansion
-  button.
+- Shows the player's private settlement (`population`, `food`, `wood`, `level`) from
+  the server's private state and offers **Melhorar reino · 10 madeira**; the button is
+  disabled until the realm has 10 wood and stays pending until the server answers.
+- Offers transfers between players: propose an amount of treasury to the other realm,
+  then the recipient can accept or reject and the proposer can withdraw. Pending
+  actions are marked until confirmed, and rejections use the same error panel.
+- Keeps spectators read-only: no private stockpile or settlement, no legal targets,
+  no expansion, upgrade or transfer controls.
 - Supports keyboard selection (focus a region, press Enter or Space), restores focus
   after DOM re-renders, exposes status/error live regions and honours
   `prefers-reduced-motion`.
@@ -122,6 +139,24 @@ replacing local state while preserving selection, spectator privacy and wire-for
 serialization. Server-side multiplayer, conflict, reconnect and slow-reader behavior
 is covered by [`crates/server`](../server/README.md) tests.
 
+The automated browser suite builds nothing itself; build the bundle first, then run it
+with Brave or Chromium (Playwright 1.66.1 pinned inline, installed by `uv`):
+
+```sh
+mise x -- cargo build --release -p server --locked
+./crates/client/web/build.sh
+uv run crates/client/tests/browser.py
+```
+
+It starts its own server and static server on free loopback ports and checks two
+journeys. **Demo:** keyboard selection, 390 px viewport, synchronized ownership,
+simultaneous conflict and recovery after a dropped socket. **Invitations:** room
+creation in the lobby, three single-use invitations (two players, one spectator), no
+secret in the URL, a wood upgrade, transfer accept, reject and withdraw with the
+expected balances on both players, spectator privacy, a page reload restoring the
+session, and host revocation forcing every page stale. No page may overflow
+horizontally.
+
 ## Local browser verification (2026-12-17)
 
 Environment: Rust 1.100.1, Bevy 0.20.1, `wasm-bindgen 0.2.130`, server on
@@ -168,14 +203,11 @@ Observed output:
 
 - No Bevy renderer/wgpu scene, camera or Bevy UI; presentation is DOM/SVG as described
   above. The WASM bundle is about 1.8 MB before optional `wasm-opt` tuning.
-- Expansion (`claim`) is the only command exposed in the UI. Transfer proposals are
-  counted and tracked from server events, but there are no propose/accept/reject
-  controls yet; the server protocol already supports them.
-- The server remains an in-memory local demo: restarting it resets the world and
-  query-parameter identities are not production authentication or TLS.
+- Invitations are copied by hand between people; there are no accounts, and the static
+  pages provide no TLS. Put a TLS terminator in front of both servers before exposing
+  them beyond loopback.
 - The map projection is tuned for the default 16-region world; other region counts fall
   back to a generic grid and may have cramped labels. At `<= 660 px` the inspector
   stacks below the map rather than overlaying it as a bottom sheet.
-- Browser verification above was executed manually through Playwright against the local
-  server; the repository's automated tests cover client state and the server protocol,
-  not a headless browser run.
+- The 2026-12-17 section above records the original manual run; the cycle 04 flows are
+  covered by the automated suite instead of a second manual transcript.

@@ -42,9 +42,31 @@ pub struct RegionView {
     pub resource: u64,
 }
 
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct EconomyView {
+    #[serde(default)]
+    pub population: u64,
+    #[serde(default)]
+    pub food: i64,
+    #[serde(default)]
+    pub wood: i64,
+    #[serde(default)]
+    pub level: u64,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct PrivateView {
     pub stockpile: i64,
+    #[serde(default)]
+    pub economy: Option<EconomyView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Proposal {
+    pub id: u64,
+    pub from: u32,
+    pub to: u32,
+    pub amount: i64,
 }
 
 #[derive(Debug, Serialize)]
@@ -65,14 +87,43 @@ pub enum ClientMessage {
 }
 
 impl ClientMessage {
-    pub fn claim(id: String, region: u32) -> Self {
+    fn command(
+        id: String,
+        action: &str,
+        region: Option<u32>,
+        to: Option<u32>,
+        amount: Option<i64>,
+        proposal_id: Option<u64>,
+    ) -> Self {
         Self::Command {
             id: Some(id),
-            action: "claim".to_string(),
-            region: Some(region),
-            to: None,
-            amount: None,
-            proposal_id: None,
+            action: action.to_string(),
+            region,
+            to,
+            amount,
+            proposal_id,
         }
+    }
+
+    pub fn claim(id: String, region: u32) -> Self {
+        Self::command(id, "claim", Some(region), None, None, None)
+    }
+
+    pub fn propose_transfer(id: String, to: u32, amount: i64) -> Self {
+        Self::command(id, "propose_transfer", None, Some(to), Some(amount), None)
+    }
+
+    pub fn accept_proposal(id: String, proposal_id: u64) -> Self {
+        Self::command(id, "accept_proposal", None, None, None, Some(proposal_id))
+    }
+
+    /// The server accepts `reject_proposal` from either the proposer
+    /// (withdrawal) or the recipient (rejection).
+    pub fn reject_proposal(id: String, proposal_id: u64) -> Self {
+        Self::command(id, "reject_proposal", None, None, None, Some(proposal_id))
+    }
+
+    pub fn upgrade(id: String) -> Self {
+        Self::command(id, "upgrade", None, None, None, None)
     }
 }

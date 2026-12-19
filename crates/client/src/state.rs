@@ -3,8 +3,8 @@
 use bevy::prelude::Resource;
 use serde_json::Value;
 
-use crate::content::{explain_error, region_name};
-use crate::protocol::{RegionView, RoleView, ServerMessage};
+use crate::content::{explain_error, player_label, region_name};
+use crate::protocol::{EconomyView, Proposal, RegionView, RoleView, ServerMessage};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClientRole {
@@ -54,18 +54,62 @@ pub struct PendingClaim {
     pub region: u32,
 }
 
+#[derive(Clone, Debug)]
+pub enum PendingTransfer {
+    Propose {
+        request_id: String,
+        to: u32,
+        amount: i64,
+    },
+    Accept {
+        request_id: String,
+        proposal_id: u64,
+    },
+    Reject {
+        request_id: String,
+        proposal_id: u64,
+    },
+}
+
+impl PendingTransfer {
+    pub fn request_id(&self) -> &str {
+        match self {
+            Self::Propose { request_id, .. }
+            | Self::Accept { request_id, .. }
+            | Self::Reject { request_id, .. } => request_id,
+        }
+    }
+
+    pub fn proposal_id(&self) -> Option<u64> {
+        match self {
+            Self::Accept { proposal_id, .. } | Self::Reject { proposal_id, .. } => {
+                Some(*proposal_id)
+            }
+            Self::Propose { .. } => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct PendingUpgrade {
+    pub request_id: String,
+}
+
 #[derive(Resource)]
 pub struct ClientState {
     pub role: ClientRole,
     pub regions: Vec<RegionView>,
     pub proposals: Vec<Value>,
     pub stockpile: Option<i64>,
+    pub economy: Option<EconomyView>,
     pub version: u64,
     pub selected: Option<u32>,
     pub connection: Connection,
     pub has_snapshot: bool,
     pub last_error: Option<UiError>,
     pub pending_claim: Option<PendingClaim>,
+    pub pending_transfer: Option<PendingTransfer>,
+    pub pending_upgrade: Option<PendingUpgrade>,
     pub last_event: Option<String>,
     pub request_counter: u64,
     pub dirty: bool,
@@ -79,12 +123,15 @@ impl ClientState {
             regions: Vec::new(),
             proposals: Vec::new(),
             stockpile: None,
+            economy: None,
             version: 0,
             selected: None,
             connection: Connection::Connecting,
             has_snapshot: false,
             last_error: None,
             pending_claim: None,
+            pending_transfer: None,
+            pending_upgrade: None,
             last_event: None,
             request_counter: 0,
             dirty: true,
@@ -152,6 +199,49 @@ impl ClientState {
             .count()
     }
 
+    pub fn proposal_items(&self) -> Vec<Proposal> {
+        let mut items: Vec<Proposal> = self
+            .proposals
+            .iter()
+            .filter_map(|value| {
+                let id = value
+                    .get("id")
+                    .and_then(Value::as_u64)
+                    .or_else(|| value.get("proposal_id").and_then(Value::as_u64))?;
+                let from = value.get("from")?.as_u64()? as u32;
+                let to = value.get("to")?.as_u64()? as u32;
+                let amount = value.get("amount")?.as_i64()?;
+                Some(Proposal {
+                    id,
+                    from,
+                    to,
+                    amount,
+                })
+            })
+            .collect();
+        items.sort_by_key(|proposal| proposal.id);
+        items.dedup_by_key(|proposal| proposal.id);
+        items
+    }
+
+    fn private_is_visible(&self) -> bool {
+        self.player().is_some()
+    }
+
+    fn request_matches(request_id: &Option<String>, pending_id: &str) -> bool {
+        match request_id {
+            Some(id) => id == pending_id,
+            None => true,
+        }
+    }
+
+    fn remove_proposal(&mut self, proposal_id: u64) {
+        self.proposals.retain(|proposal| {
+            proposal.get("id").and_then(Value::as_u64) != Some(proposal_id)
+                && proposal.get("proposal_id").and_then(Value::as_u64) != Some(proposal_id)
+        });
+    }
+
     pub fn apply_message(&mut self, message: ServerMessage) {
         match message {
             ServerMessage::Snapshot {
@@ -169,14 +259,24 @@ impl ClientState {
                 };
                 self.regions = regions;
                 self.proposals = proposals;
-                self.stockpile = private
-                    .filter(|_| self.player().is_some())
-                    .map(|view| view.stockpile);
+                let is_player = self.private_is_visible();
+                self.stockpile = if is_player {
+                    private.as_ref().map(|view| view.stockpile)
+                } else {
+                    None
+                };
+                self.economy = if is_player {
+                    private.and_then(|view| view.economy)
+                } else {
+                    None
+                };
                 self.version = version;
                 self.has_snapshot = true;
                 self.connection = Connection::Live;
                 self.next_connect_at_ms = 0.0;
                 self.pending_claim = None;
+                self.pending_transfer = None;
+                self.pending_upgrade = None;
                 self.last_error = None;
                 if self
                     .selected
@@ -198,13 +298,53 @@ impl ClientState {
                 ..
             } => {
                 self.version = version;
-                if let Some(private) = private
-                    && self.player().is_some()
-                {
-                    self.stockpile = Some(private.stockpile);
+                if self.private_is_visible() {
+                    if let Some(private) = private {
+                        self.stockpile = Some(private.stockpile);
+                        if let Some(economy) = private.economy {
+                            self.economy = Some(economy);
+                        }
+                    }
+                } else {
+                    // Spectators never keep or display private values, even if
+                    // a malformed or stale message carried them.
+                    self.stockpile = None;
+                    self.economy = None;
                 }
                 let kind = event.get("kind").and_then(Value::as_str).unwrap_or("");
                 match kind {
+                    "tick" => {
+                        let tick = event.get("tick").and_then(Value::as_u64);
+                        self.last_event = Some(match tick {
+                            Some(tick) => {
+                                format!("Tick {tick} · recursos sincronizados pelo servidor.")
+                            }
+                            None => "Tick do mundo · recursos sincronizados.".to_string(),
+                        });
+                    }
+                    "upgrade" => {
+                        let actor = event
+                            .get("player")
+                            .and_then(Value::as_u64)
+                            .map(|id| id as u32);
+                        let level = event.get("level").and_then(Value::as_u64);
+                        let own = self.player();
+                        if actor.is_some() && actor == own {
+                            self.pending_upgrade = None;
+                        }
+                        self.last_event = Some(match (actor, level) {
+                            (Some(actor), Some(level)) if Some(actor) == own => {
+                                format!("Reino evoluído para o nível {level}.")
+                            }
+                            (Some(actor), Some(level)) => {
+                                format!("{} evoluiu para o nível {level}.", player_label(actor))
+                            }
+                            (Some(actor), None) => {
+                                format!("{} concluiu uma melhoria.", player_label(actor))
+                            }
+                            _ => "Melhoria de reino atualizada pelo servidor.".to_string(),
+                        });
+                    }
                     "claim" => {
                         let region_id = event.get("region").and_then(Value::as_u64);
                         let owner = event.get("owner").and_then(Value::as_u64);
@@ -239,31 +379,118 @@ impl ClientState {
                         }
                     }
                     "proposal_created" => {
-                        self.proposals.push(event.clone());
-                        self.last_event =
-                            Some("Nova proposta de transferência recebida.".to_string());
+                        let id = event
+                            .get("proposal_id")
+                            .and_then(Value::as_u64)
+                            .or_else(|| event.get("id").and_then(Value::as_u64));
+                        let from = event
+                            .get("from")
+                            .and_then(Value::as_u64)
+                            .map(|value| value as u32);
+                        let to = event
+                            .get("to")
+                            .and_then(Value::as_u64)
+                            .map(|value| value as u32);
+                        let amount = event.get("amount").and_then(Value::as_i64);
+                        let duplicate = id.is_some_and(|id| {
+                            self.proposals.iter().any(|proposal| {
+                                proposal.get("id").and_then(Value::as_u64) == Some(id)
+                                    || proposal.get("proposal_id").and_then(Value::as_u64)
+                                        == Some(id)
+                            })
+                        });
+                        if !duplicate {
+                            self.proposals.push(event.clone());
+                        }
+                        let own = self.player();
+                        let clears_pending = matches!(
+                            &self.pending_transfer,
+                            Some(PendingTransfer::Propose { to: pending_to, amount: pending_amount, .. })
+                                if from == own
+                                    && to == Some(*pending_to)
+                                    && amount == Some(*pending_amount)
+                        );
+                        if clears_pending {
+                            self.pending_transfer = None;
+                        }
+                        self.last_event = Some(if to == own {
+                            format!(
+                                "Proposta de transferência recebida de {}.",
+                                player_label(from.unwrap_or(0))
+                            )
+                        } else if from == own {
+                            format!(
+                                "Proposta de transferência enviada para {}.",
+                                player_label(to.unwrap_or(0))
+                            )
+                        } else {
+                            "Nova proposta de transferência pública.".to_string()
+                        });
                     }
                     "transfer" => {
                         let id = event.get("proposal_id").and_then(Value::as_u64);
                         if let Some(id) = id {
-                            self.proposals.retain(|proposal| {
-                                proposal.get("id").and_then(Value::as_u64) != Some(id)
-                                    && proposal.get("proposal_id").and_then(Value::as_u64)
-                                        != Some(id)
-                            });
+                            self.remove_proposal(id);
+                            if self
+                                .pending_transfer
+                                .as_ref()
+                                .and_then(PendingTransfer::proposal_id)
+                                == Some(id)
+                            {
+                                self.pending_transfer = None;
+                            }
                         }
-                        self.last_event = Some("Transferência de recursos concluída.".to_string());
+                        let from = event
+                            .get("from")
+                            .and_then(Value::as_u64)
+                            .map(|value| value as u32);
+                        let to = event
+                            .get("to")
+                            .and_then(Value::as_u64)
+                            .map(|value| value as u32);
+                        let amount = event.get("amount").and_then(Value::as_i64).unwrap_or(0);
+                        self.last_event = Some(if Some(to.unwrap_or(0)) == self.player() {
+                            format!(
+                                "Transferência recebida: {amount} de {}.",
+                                player_label(from.unwrap_or(0))
+                            )
+                        } else if Some(from.unwrap_or(0)) == self.player() {
+                            format!(
+                                "Transferência concluída para {}.",
+                                player_label(to.unwrap_or(0))
+                            )
+                        } else {
+                            "Transferência de recursos concluída.".to_string()
+                        });
                     }
                     "proposal_rejected" => {
                         let id = event.get("proposal_id").and_then(Value::as_u64);
+                        let withdrawn = id.is_some_and(|id| {
+                            self.pending_transfer.as_ref().is_some_and(|pending| {
+                                matches!(pending, PendingTransfer::Reject { proposal_id, .. } if *proposal_id == id)
+                            })
+                        });
                         if let Some(id) = id {
-                            self.proposals.retain(|proposal| {
-                                proposal.get("id").and_then(Value::as_u64) != Some(id)
-                                    && proposal.get("proposal_id").and_then(Value::as_u64)
-                                        != Some(id)
-                            });
+                            self.remove_proposal(id);
+                            if self
+                                .pending_transfer
+                                .as_ref()
+                                .and_then(PendingTransfer::proposal_id)
+                                == Some(id)
+                            {
+                                self.pending_transfer = None;
+                            }
                         }
-                        self.last_event = Some("Proposta rejeitada.".to_string());
+                        let from = event
+                            .get("from")
+                            .and_then(Value::as_u64)
+                            .map(|value| value as u32);
+                        let own = self.player();
+                        self.last_event = Some(if withdrawn || (from.is_some() && from == own) {
+                            "Proposta retirada.".to_string()
+                        } else {
+                            "Proposta recusada.".to_string()
+                        });
                     }
                     _ => {
                         self.last_event = Some("Estado atualizado pelo servidor.".to_string());
@@ -278,9 +505,19 @@ impl ClientState {
                 ..
             } => {
                 if let Some(pending) = &self.pending_claim
-                    && (request_id.is_none() || request_id == Some(pending.request_id.clone()))
+                    && Self::request_matches(&request_id, &pending.request_id)
                 {
                     self.pending_claim = None;
+                }
+                if let Some(pending) = &self.pending_transfer
+                    && Self::request_matches(&request_id, pending.request_id())
+                {
+                    self.pending_transfer = None;
+                }
+                if let Some(pending) = &self.pending_upgrade
+                    && Self::request_matches(&request_id, &pending.request_id)
+                {
+                    self.pending_upgrade = None;
                 }
                 self.last_error = Some(UiError::new(code, message, request_id));
                 self.last_event = Some("Comando recusado pelo servidor.".to_string());

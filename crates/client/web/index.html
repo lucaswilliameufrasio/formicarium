@@ -7,12 +7,13 @@
 <link rel="stylesheet" href="./style.css">
 </head>
 <body>
-<div class="wrap">
+<div class="wrap" id="atlas-app">
   <header class="topbar">
     <div class="brand">
       <span class="brand-mark">F</span>
       <div><strong>Formicarium</strong><small>Atlas · F1 · cliente Bevy/WASM</small></div>
     </div>
+    <a class="lobby-link" id="lobby-link" href="?lobby">Lobby · salas</a>
     <span class="role-chip mono" id="role-chip">conectando…</span>
     <div class="resources" id="resources" aria-label="Resumo do mundo"></div>
     <span class="status" id="status-pill"><i></i><span>Conectando…</span></span>
@@ -47,9 +48,17 @@
         <div class="card-head"><div><h2 id="inspectorTitle">Inspetor</h2><p>Fixo durante a seleção</p></div><span class="tick-chip" id="region-chip">#—</span></div>
         <div class="inspector-body" id="inspector"></div>
       </section>
+      <section class="economy-card" aria-labelledby="economyTitle">
+        <div class="ledger-head"><h3 id="economyTitle">Economia do reino</h3><small>privado · autoritativo</small></div>
+        <div class="economy-body" id="economy-body"></div>
+      </section>
       <section class="ledger-card" aria-labelledby="ledgerTitle">
         <div class="ledger-head"><h3 id="ledgerTitle">Livro do reino</h3><small id="ledger-role">—</small></div>
         <div class="ledger" id="ledger"></div>
+      </section>
+      <section class="transfers-card" aria-labelledby="transfersTitle">
+        <div class="ledger-head"><h3 id="transfersTitle">Transferências</h3><small>propostas públicas</small></div>
+        <div class="transfers-body" id="transfers-body"></div>
       </section>
     </aside>
   </main>
@@ -61,8 +70,108 @@
     Lógica e estado rodam em um App Bevy/ECS compilado para WASM; a projeção visual usa DOM/SVG acessível.
   </footer>
 </div>
+
+<div class="wrap" id="lobby-app" hidden>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">F</span>
+      <div><strong>Formicarium</strong><small>Lobby · salas e convites</small></div>
+    </div>
+    <a class="lobby-link" id="lobby-atlas-link" href="./">Voltar ao Atlas</a>
+  </header>
+
+  <div id="lobby-banner" class="banner-host" aria-live="polite"></div>
+
+  <main class="lobby-grid">
+    <section class="lobby-card" aria-labelledby="roomsTitle">
+      <div class="card-head">
+        <div><h2 id="roomsTitle">Salas</h2><p>Servidor <span id="lobby-server-label" class="mono">—</span></p></div>
+        <button class="chip-button" id="rooms-refresh" type="button">Atualizar</button>
+      </div>
+      <div class="lobby-card-body">
+        <ul class="room-list" id="room-list" aria-live="polite"></ul>
+        <form class="lobby-form" id="create-room-form">
+          <label for="create-room-name">Criar sala</label>
+          <div class="field-row">
+            <input id="create-room-name" name="room" required maxlength="64" autocomplete="off" placeholder="ex.: campanha">
+            <button class="primary compact" type="submit">Criar sala</button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <section class="lobby-card" aria-labelledby="inviteTitle">
+      <div class="card-head">
+        <div><h2 id="inviteTitle">Convites e sessão</h2><p>Sala ativa: <b id="active-room">—</b></p></div>
+      </div>
+      <div class="lobby-card-body">
+        <p class="hint" id="host-state">Escolhe ou cria uma sala para gerar convites.</p>
+        <form class="lobby-form" id="invite-form">
+          <label for="invite-player">Papel do convite</label>
+          <div class="field-row">
+            <select id="invite-player" name="player">
+              <option value="1">Jogador 1</option>
+              <option value="2">Jogador 2</option>
+              <option value="spectator">Expectador</option>
+            </select>
+            <button class="primary compact" type="submit" id="invite-submit">Gerar convite</button>
+          </div>
+        </form>
+        <div class="secret-box" id="invite-output" hidden>
+          <small>Convite</small>
+          <code id="invite-value"></code>
+          <button class="chip-button" id="copy-invite" type="button">Copiar</button>
+        </div>
+        <form class="lobby-form" id="join-form">
+          <label for="join-invite">Entrar com convite</label>
+          <div class="field-row">
+            <input id="join-invite" name="invite" required autocomplete="off" placeholder="cola aqui o convite">
+            <button class="primary compact" type="submit">Entrar</button>
+          </div>
+        </form>
+        <a class="primary button-link" id="open-atlas" href="./" hidden>Abrir Atlas neste separador</a>
+        <button class="danger-button" id="revoke-all" type="button" hidden>Revogar todos os acessos</button>
+      </div>
+    </section>
+
+    <section class="lobby-card lobby-demo" aria-labelledby="demoTitle">
+      <div class="card-head">
+        <div><h2 id="demoTitle">Modo demo</h2><p>Sem convite · ligação explícita de demonstração</p></div>
+      </div>
+      <div class="lobby-card-body">
+        <label for="demo-room">Sala demo</label>
+        <input id="demo-room" name="demo-room" value="default" maxlength="64" autocomplete="off">
+        <div class="demo-links">
+          <a class="chip-button" id="demo-player1" href="?room=default&amp;role=player&amp;id=1&amp;demo=1">Jogador 1 (demo)</a>
+          <a class="chip-button" id="demo-player2" href="?room=default&amp;role=player&amp;id=2&amp;demo=1">Jogador 2 (demo)</a>
+          <a class="chip-button" id="demo-spectator" href="?room=default&amp;role=spectator&amp;demo=1">Expectador (demo)</a>
+        </div>
+        <p class="hint">O modo demo abre o Atlas no mesmo servidor sem token de sessão. As ligações acima são explícitas e ignoram credenciais guardadas.</p>
+      </div>
+    </section>
+  </main>
+</div>
+
 <script type="module">
-if (location.protocol === 'file:') {
+const params = new URLSearchParams(location.search);
+const lobbyLink = document.getElementById('lobby-link');
+if (lobbyLink) {
+  const server = params.get('server');
+  const room = params.get('room');
+  let href = '?lobby';
+  if (room) href += '&room=' + encodeURIComponent(room);
+  if (server) href += '&server=' + encodeURIComponent(server);
+  lobbyLink.href = href;
+}
+if (params.has('lobby')) {
+  document.getElementById('atlas-app').hidden = true;
+  document.getElementById('lobby-app').hidden = false;
+  import('./lobby.js').then(({ default: initLobby }) => initLobby()).catch((error) => {
+    console.error(error);
+    const banner = document.getElementById('lobby-banner');
+    if (banner) banner.textContent = 'Falha ao carregar o lobby.';
+  });
+} else if (location.protocol === 'file:') {
   const banner = document.getElementById('banner');
   if (banner) {
     banner.innerHTML = '<div class="banner reconnecting" role="alert"><span>Esta página precisa de HTTP para carregar o cliente WASM e ligar ao servidor. Rode <code>python3 crates/client/web/serve.py</code> e abra http://127.0.0.1:8081/.</span></div>';

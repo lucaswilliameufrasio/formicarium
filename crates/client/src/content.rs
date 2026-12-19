@@ -24,8 +24,6 @@ pub const REGION_TERRAINS: [&str; 16] = [
     "field", "hill", "forest", "hill", "field", "forest",
 ];
 
-pub const REGION_POPS: [u32; 16] = [14, 9, 11, 8, 12, 18, 4, 7, 5, 10, 16, 6, 3, 6, 13, 7];
-
 pub fn region_name(id: u32) -> String {
     REGION_NAMES
         .get(id as usize)
@@ -44,13 +42,6 @@ pub fn terrain_label(terrain: &str) -> &'static str {
         "water" => "Água",
         _ => "Campos",
     }
-}
-
-pub fn region_population(id: u32) -> u32 {
-    REGION_POPS
-        .get(id as usize)
-        .copied()
-        .unwrap_or(4 + (id % 9))
 }
 
 pub fn owner_color(owner: Option<u32>) -> &'static str {
@@ -83,6 +74,16 @@ pub fn owner_label(owner: Option<u32>, player: Option<u32>) -> String {
     }
 }
 
+pub fn player_label(id: u32) -> String {
+    match id {
+        1 => "Jogador 1 · Norte".to_string(),
+        2 => "Jogador 2 · Sul".to_string(),
+        3 => "Jogador 3 · Leste".to_string(),
+        4 => "Jogador 4 · Oeste".to_string(),
+        other => format!("Jogador {other}"),
+    }
+}
+
 pub fn role_label(role: crate::state::ClientRole) -> String {
     use crate::state::ClientRole;
     match role {
@@ -101,16 +102,31 @@ pub fn explain_error(code: &str, _message: &str) -> String {
         "not_adjacent" => {
             "A província escolhida não é vizinha de nenhum território teu.".to_string()
         }
-        "insufficient_resources" => "O teu tesouro não cobre o custo dessa província.".to_string(),
+        "insufficient_resources" => {
+            "O teu tesouro ou recursos não cobrem o custo desta ação.".to_string()
+        }
         "forbidden" => {
-            "O papel atual não pode enviar comandos. Apenas jogadores podem expandir.".to_string()
+            "O papel atual não pode enviar comandos. Apenas jogadores podem agir.".to_string()
         }
         "invalid_region" => "A província indicada não existe mais no mapa.".to_string(),
+        "invalid_target" => {
+            "O destinatário da proposta não é um jogador válido desta sala.".to_string()
+        }
+        "invalid_amount" => {
+            "O valor da transferência precisa ser positivo e caber no tesouro.".to_string()
+        }
+        "unknown_proposal" => {
+            "Essa proposta já não existe; pode ter sido aceite, recusada ou retirada.".to_string()
+        }
+        "capacity" => "O servidor atingiu o limite de propostas pendentes.".to_string(),
+        "rate_limit" => {
+            "Demasiados comandos em pouco tempo; aguarda um instante e tenta novamente.".to_string()
+        }
         "offline" => {
             "Sem ligação ao servidor; o comando não foi enviado. Aguarda a reconexão.".to_string()
         }
         "pending" => {
-            "Já existe uma expansão pendente; aguarda a confirmação do servidor.".to_string()
+            "Já existe um comando pendente; aguarda a confirmação do servidor.".to_string()
         }
         "unsupported_action" | "invalid_command" => {
             "O servidor recusou o formato do comando enviado.".to_string()
