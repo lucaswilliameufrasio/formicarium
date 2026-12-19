@@ -3,3 +3,4 @@
 
 # Generated WASM client bundle
 crates/client/web/pkg/
+__pycache__/
