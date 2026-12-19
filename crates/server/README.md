@@ -105,9 +105,13 @@ next ID, tick and realm economies). Only the newest two checkpoints are kept.
 The database refuses a checkpoint audit with a negative balance. SIGTERM or
 Ctrl-C writes a checkpoint for every room before the process exits; the exit
 code is 1 if any room failed. Commit cost therefore no longer depends on open
-proposals: committing a proposal took 2.0–3.0 ms with 0–99 or 900–999 open
-proposals, where the previous full-audit commit grew from 3.4–5.4 ms to
-6.5–8.0 ms (`commit_time_does_not_grow_with_open_proposals`, two runs each).
+proposals. With one player opening 1,000 proposals one at a time, the server's
+own average (`atlas_commit_microseconds_total / atlas_commits_total`) stayed at
+2.20–2.27 ms for proposals 0–99 and 900–999; the previous full-audit commit
+(`a1019b4`) went from 1.98–3.16 ms to 3.90–3.94 ms (two runs each,
+`tests/commit_flat.py`). The store-level test
+`commit_time_does_not_grow_with_open_proposals` measures the same at the SQL
+call: 2.0–3.0 ms now, against 3.4–5.4 ms growing to 6.5–8.0 ms before.
 
 **Restore.** Recovery takes the newest checkpoint, rebuilds the room from its
 snapshot, checks that the snapshot fits the room's configuration and matches its
@@ -272,6 +276,8 @@ env FORMICARIUM_TEST_DATABASE_URL=postgres://postgres:local-demo@127.0.0.1:55481
   mise x -- cargo test -p server --lib --locked -- --ignored --nocapture
 env FORMICARIUM_TEST_DATABASE_URL=postgres://postgres:local-demo@127.0.0.1:55481/atlas_tests \
   uv run crates/server/tests/journeys.py
+env FORMICARIUM_DATABASE_URL=postgres://postgres:local-demo@127.0.0.1:55481/atlas_flat \
+  uv run crates/server/tests/commit_flat.py target/release/server
 ```
 
 `tests/ws.rs` runs real WebSocket clients against an ephemeral server and covers:

@@ -243,7 +243,8 @@ What the runs show:
   audit, including every open proposal, and the `CHECK` constraint parses it as
   `jsonb`. The slow_reader scenario adds a 600-proposal burst, and the average commit
   grows to 11–28 ms. This explains its 52–114 ms p99. Open proposals are capped at
-  1,024 per room, so the cost is bounded.
+  1,024 per room, so the cost is bounded. Issue #16 (`84b8092`) removed the audit
+  from each commit; see the follow-up below.
 - **Recovery is exact.** In both runs, SIGKILL during a durable room and restart on the
   same port restored version 22 with identical owners, stockpiles, settlement
   economies and proposals.
@@ -255,6 +256,32 @@ What the runs show:
   in memory while p50 stayed near 0.2 ms. That was Nagle's algorithm meeting Linux
   delayed ACKs. The server now sets `TCP_NODELAY` on accepted sockets, which brought
   the in-memory p95 below 1 ms.
+
+### Follow-up: event-only commits (#16, 2026-12-19)
+
+Two PostgreSQL campaigns with the same commands at the clean revision `84b8092`,
+where commits append events and the audit moves to a checkpoint every 256
+versions. Average commit time from the server's metrics, range over the four
+measured runs per step (two per campaign):
+
+| Scenario | Offered cmd/s | Before (`234014b`) ms | After (`84b8092`) ms |
+| --- | ---: | ---: | ---: |
+| mixed | 40 | 2.6–4.9 | 2.9–5.1 |
+| mixed | 400 | 4.5–7.0 | 4.1–5.1 |
+| mixed | 2000 | 8.1–9.0 | 4.5–5.3 |
+| slow_reader | 40 | 11.0–15.4 | 8.9–13.1 |
+| slow_reader | 400 | 16.5–19.4 | 11.0–14.5 |
+| slow_reader | 2000 | 22.5–28.1 | 11.2–21.5 |
+
+Commits are cheaper at high load and in the slow_reader scenario, but the
+slow_reader commits remain about twice as slow as mixed ones. That is not the
+open proposals: with 1,000 proposals opened one at a time and nothing else
+running, the server's commit average stays at 2.2 ms
+(`crates/server/tests/commit_flat.py`). The cause is still unexplained and is
+left to the group-commit and multi-room work (#17, #19). Both campaigns stayed
+healthy at 400 offered commands/s and failed the throughput ratio at 1,000; the
+mixed plateau moved from 390–534 to 499–661 commands/s. SIGKILL recovery was
+exact in both. These runs were not added to `results/`.
 
 ## Limits
 
