@@ -317,11 +317,40 @@ impl Proposal {
 
 type CommandError = (String, String);
 
+/// An accepted event waiting for its batch to commit. Private views are taken
+/// when the event is applied, so each update shows the state after that event
+/// even when later events in the same batch change it again.
+struct PendingEvent {
+    event: Event,
+    affected: Vec<u32>,
+    private: Vec<(u32, PrivateView)>,
+}
+
+/// Group-commit bounds for one room actor.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Batching {
+    /// Close the batch once it holds at least this many events.
+    pub max_events: usize,
+    /// Extra time to wait for more commands after the queue is drained.
+    pub max_wait: Duration,
+}
+
+impl Default for Batching {
+    fn default() -> Self {
+        Self {
+            max_events: 64,
+            max_wait: Duration::ZERO,
+        }
+    }
+}
+
 struct SessionState {
     economy: settlement::State,
     realms: BTreeMap<u32, usize>,
     levels: Vec<u64>,
-    pending: Vec<(Event, Vec<u32>)>,
+    pending: Vec<PendingEvent>,
+    /// Errors evaluated against uncommitted events, released with their batch.
+    deferred: Vec<(u64, ServerMessage)>,
     metrics: Arc<lobby::Metrics>,
     config: SessionConfig,
     world: World,
@@ -367,6 +396,7 @@ impl SessionState {
             realms,
             economy,
             pending: vec![],
+            deferred: vec![],
             metrics: Default::default(),
             config,
             world,
@@ -522,7 +552,11 @@ impl SessionState {
             code: code.to_string(),
             message: message.into(),
         };
-        let _ = self.deliver(client_id, message);
+        if self.pending.is_empty() {
+            let _ = self.deliver(client_id, message);
+        } else {
+            self.deferred.push((client_id, message));
+        }
     }
 
     fn register(
@@ -549,22 +583,34 @@ impl SessionState {
 
     fn commit_event(&mut self, event: Event, affected: &[u32]) {
         self.version = self.version.saturating_add(1);
-        self.pending.push((event, affected.to_vec()));
+        let private = affected
+            .iter()
+            .filter_map(|&player| {
+                let view = self.private_for(ClientRole::Player(player))?;
+                Some((player, view))
+            })
+            .collect();
+        self.pending.push(PendingEvent {
+            event,
+            affected: affected.to_vec(),
+            private,
+        });
     }
-    fn broadcast(&mut self, version: u64, event: Event, affected: &[u32]) {
+    fn broadcast(&mut self, version: u64, pending: PendingEvent) {
+        let PendingEvent {
+            event,
+            affected,
+            private: views,
+        } = pending;
         self.metrics.add("fanout_total", self.clients.len() as u64);
         let client_ids: Vec<u64> = self.clients.keys().copied().collect();
         for id in client_ids {
             let role = self.clients.get(&id).map(|client| client.role);
             let private = match role {
-                Some(ClientRole::Player(player)) if affected.contains(&player) => self
-                    .stockpiles
-                    .get(&player)
-                    .copied()
-                    .map(|stockpile| PrivateView {
-                        stockpile,
-                        economy: self.view(player),
-                    }),
+                Some(ClientRole::Player(player)) if affected.contains(&player) => views
+                    .iter()
+                    .find(|(id, _)| *id == player)
+                    .map(|(_, view)| view.clone()),
                 _ => None,
             };
             let message = ServerMessage::Update {
@@ -936,108 +982,169 @@ impl SessionState {
 }
 
 pub fn spawn_session(config: SessionConfig) -> Result<SessionHandle, String> {
-    start(SessionState::new(config)?, None)
+    start(SessionState::new(config)?, None, Batching::default())
 }
-fn start(state: SessionState, store: Option<Store>) -> Result<SessionHandle, String> {
+/// Work collected while a batch is open: replies owed to timers and the count
+/// of accepted client commands, both released only after the commit.
+#[derive(Default)]
+struct Batch {
+    done: Vec<oneshot::Sender<()>>,
+    accepted: u64,
+}
+
+impl Batch {
+    /// Commit the open batch, then broadcast its events and release deferred
+    /// errors and replies. Returns false if the room must stop.
+    async fn flush(&mut self, state: &mut SessionState, store: &Option<Store>) -> bool {
+        if !state.pending.is_empty() {
+            let mut version = state.version - state.pending.len() as u64;
+            if let Some(store) = store {
+                let now = std::time::Instant::now();
+                match store.commit(state, version).await {
+                    Ok(Some(checkpoint)) => {
+                        state.checkpoint_version = checkpoint;
+                        state.metrics.add("checkpoints_total", 1);
+                    }
+                    Ok(None) => {}
+                    Err(err) => {
+                        eprintln!("room stopped before broadcast: {err}");
+                        return false;
+                    }
+                }
+                state.metrics.add(
+                    "commit_microseconds_total",
+                    now.elapsed().as_micros() as u64,
+                );
+                state.metrics.add("commits_total", 1);
+                state
+                    .metrics
+                    .add("committed_events_total", state.pending.len() as u64);
+            }
+            state.metrics.add("accepted_total", self.accepted);
+            for pending in std::mem::take(&mut state.pending) {
+                version += 1;
+                state.metrics.add("world_version", 1);
+                state.broadcast(version, pending);
+            }
+        }
+        for (client_id, message) in std::mem::take(&mut state.deferred) {
+            let _ = state.deliver(client_id, message);
+        }
+        for reply in self.done.drain(..) {
+            let _ = reply.send(());
+        }
+        self.accepted = 0;
+        true
+    }
+}
+
+fn start(
+    state: SessionState,
+    store: Option<Store>,
+    batching: Batching,
+) -> Result<SessionHandle, String> {
     let bot_interval = state.config.bot_interval_ms;
     let tick_interval = state.config.tick_interval_ms;
     state.metrics.add("world_version", state.version);
     let (commands, mut receiver) = mpsc::channel(COMMAND_QUEUE_CAPACITY);
     tokio::spawn(async move {
         let mut state = state;
-        while let Some(command) = receiver.recv().await {
-            let mut done = None;
-            let human = matches!(command, SessionCommand::Client { .. });
-            match command {
-                SessionCommand::Economy(reply) => {
-                    let start = std::time::Instant::now();
-                    let Ok(event) = state.step() else { break };
-                    let ids: Vec<_> = state.realms.keys().copied().collect();
-                    state.commit_event(event, &ids);
-                    state.metrics.add(
-                        "tick_microseconds_total",
-                        start.elapsed().as_micros() as u64,
-                    );
-                    state.metrics.add("ticks_total", 1);
-                    done = reply;
+        let mut batch = Batch::default();
+        'actor: while let Some(first) = receiver.recv().await {
+            let deadline = tokio::time::Instant::now() + batching.max_wait;
+            let mut next = Some(first);
+            while let Some(command) = next.take() {
+                // Anything that reads state for someone else sees committed state only.
+                let reads = matches!(
+                    command,
+                    SessionCommand::Register { .. }
+                        | SessionCommand::Stats { .. }
+                        | SessionCommand::Audit { .. }
+                        | SessionCommand::Checkpoint { .. }
+                );
+                if reads && !state.pending.is_empty() && !batch.flush(&mut state, &store).await {
+                    break 'actor;
                 }
-                SessionCommand::Register {
-                    client_id,
-                    role,
-                    outbound,
-                    reply,
-                } => {
-                    let result = state.register(client_id, role, outbound);
-                    let _ = reply.send(result);
-                }
-                SessionCommand::Client { client_id, message } => {
-                    state.handle_command(client_id, message)
-                }
-                SessionCommand::ProtocolError {
-                    client_id,
-                    code,
-                    message,
-                } => state.send_error(client_id, None, &code, message),
-                SessionCommand::Disconnect { client_id } => {
-                    state.clients.remove(&client_id);
-                }
-                SessionCommand::Stats { reply } => {
-                    let _ = reply.send(state.stats());
-                }
-                SessionCommand::BotTick { reply } => {
-                    state.bot_tick();
-                    done = reply;
-                }
-                SessionCommand::Audit { reply } => {
-                    let _ = reply.send(state.audit());
-                }
-                SessionCommand::Checkpoint { reply } => {
-                    let result = match &store {
-                        Some(store) if state.version > state.checkpoint_version => {
-                            let result = store.checkpoint(&state).await;
-                            if result.is_ok() {
-                                state.checkpoint_version = state.version;
-                                state.metrics.add("checkpoints_total", 1);
-                            }
-                            result
-                        }
-                        _ => Ok(()),
-                    };
-                    let _ = reply.send(result);
-                }
-            }
-            if !state.pending.is_empty() {
-                let mut version = state.version - state.pending.len() as u64;
-                if let Some(store) = &store {
-                    let now = std::time::Instant::now();
-                    match store.commit(&state, version).await {
-                        Ok(Some(checkpoint)) => {
-                            state.checkpoint_version = checkpoint;
-                            state.metrics.add("checkpoints_total", 1);
-                        }
-                        Ok(None) => {}
-                        Err(err) => {
-                            eprintln!("room stopped before broadcast: {err}");
-                            break;
-                        }
+                let before = state.pending.len();
+                let human = matches!(command, SessionCommand::Client { .. });
+                match command {
+                    SessionCommand::Economy(reply) => {
+                        let start = std::time::Instant::now();
+                        let Ok(event) = state.step() else {
+                            break 'actor;
+                        };
+                        let ids: Vec<_> = state.realms.keys().copied().collect();
+                        state.commit_event(event, &ids);
+                        state.metrics.add(
+                            "tick_microseconds_total",
+                            start.elapsed().as_micros() as u64,
+                        );
+                        state.metrics.add("ticks_total", 1);
+                        batch.done.extend(reply);
                     }
-                    state.metrics.add(
-                        "commit_microseconds_total",
-                        now.elapsed().as_micros() as u64,
-                    );
-                    state.metrics.add("commits_total", 1);
+                    SessionCommand::Register {
+                        client_id,
+                        role,
+                        outbound,
+                        reply,
+                    } => {
+                        let result = state.register(client_id, role, outbound);
+                        let _ = reply.send(result);
+                    }
+                    SessionCommand::Client { client_id, message } => {
+                        state.handle_command(client_id, message)
+                    }
+                    SessionCommand::ProtocolError {
+                        client_id,
+                        code,
+                        message,
+                    } => state.send_error(client_id, None, &code, message),
+                    SessionCommand::Disconnect { client_id } => {
+                        state.clients.remove(&client_id);
+                    }
+                    SessionCommand::Stats { reply } => {
+                        let _ = reply.send(state.stats());
+                    }
+                    SessionCommand::BotTick { reply } => {
+                        state.bot_tick();
+                        batch.done.extend(reply);
+                    }
+                    SessionCommand::Audit { reply } => {
+                        let _ = reply.send(state.audit());
+                    }
+                    SessionCommand::Checkpoint { reply } => {
+                        let result = match &store {
+                            Some(store) if state.version > state.checkpoint_version => {
+                                let result = store.checkpoint(&state).await;
+                                if result.is_ok() {
+                                    state.checkpoint_version = state.version;
+                                    state.metrics.add("checkpoints_total", 1);
+                                }
+                                result
+                            }
+                            _ => Ok(()),
+                        };
+                        let _ = reply.send(result);
+                    }
                 }
-                if human {
-                    state.metrics.add("accepted_total", 1);
+                if human && state.pending.len() > before {
+                    batch.accepted += 1;
                 }
-                for (event, affected) in std::mem::take(&mut state.pending) {
-                    version += 1;
-                    state.metrics.add("world_version", 1);
-                    state.broadcast(version, event, &affected);
+                if state.pending.len() >= batching.max_events {
+                    break;
                 }
+                // Take what is already queued; wait only if configured and a batch is open.
+                next = match receiver.try_recv() {
+                    Ok(command) => Some(command),
+                    Err(_) if state.pending.is_empty() || batching.max_wait.is_zero() => None,
+                    Err(_) => tokio::time::timeout_at(deadline, receiver.recv())
+                        .await
+                        .ok()
+                        .flatten(),
+                };
             }
-            if let Some(reply) = done {
-                let _ = reply.send(());
+            if !batch.flush(&mut state, &store).await {
+                break;
             }
         }
     });

@@ -22,6 +22,10 @@ impl Metrics {
     pub fn reject(&self, code: &str) {
         self.add(&format!("rejected_total{{code=\"{code}\"}}"), 1);
     }
+    #[cfg(test)]
+    pub fn get(&self, key: &str) -> u64 {
+        self.0.lock().unwrap().get(key).copied().unwrap_or(0)
+    }
 }
 fn now() -> u64 {
     SystemTime::now()
@@ -90,6 +94,7 @@ struct Lobby {
     frame: usize,
     next: Arc<AtomicU64>,
     checkpoint_every: u64,
+    batching: Batching,
 }
 pub(super) struct SocketState {
     pub session: SessionHandle,
@@ -157,7 +162,8 @@ async fn create(State(l): State<Lobby>, Json(Name { room }): Json<Name>) -> Api 
             .await
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     }
-    let session = start(state, store.clone()).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let session =
+        start(state, store.clone(), l.batching).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     rooms.insert(
         room.clone(),
         Room {
@@ -373,6 +379,7 @@ impl Lobby {
             "restarts_total",
             "checkpoints_total",
             "checkpoints_rejected_total",
+            "committed_events_total",
         ] {
             metrics.add(key, 0);
         }
@@ -388,6 +395,7 @@ impl Lobby {
             frame: 16384,
             next: Arc::new(AtomicU64::new(1)),
             checkpoint_every: store::DEFAULT_CHECKPOINT_EVERY,
+            batching: Batching::default(),
         }
     }
     fn router(self) -> Router {
@@ -464,6 +472,7 @@ pub async fn durable_application(
         "FORMICARIUM_RATE",
         "FORMICARIUM_CONNECTIONS",
         "FORMICARIUM_CHECKPOINT_EVERY",
+        "FORMICARIUM_BATCH_MAX",
     ] {
         if let Ok(value) = std::env::var(key) {
             let n = value
@@ -475,9 +484,18 @@ pub async fn durable_application(
                 "FORMICARIUM_RATE" => l.rate = n as u32,
                 "FORMICARIUM_CONNECTIONS" => l.slots = Arc::new(Semaphore::new(n)),
                 "FORMICARIUM_CHECKPOINT_EVERY" => l.checkpoint_every = n as u64,
+                "FORMICARIUM_BATCH_MAX" => l.batching.max_events = n,
                 _ => l.frame = n,
             }
         }
+    }
+    if let Ok(value) = std::env::var("FORMICARIUM_BATCH_WAIT_MS") {
+        let ms = value
+            .parse::<u64>()
+            .ok()
+            .filter(|v| *v <= 1000)
+            .ok_or("invalid FORMICARIUM_BATCH_WAIT_MS")?;
+        l.batching.max_wait = Duration::from_millis(ms);
     }
     if let Some(url) = url {
         let (db, runs) = store::connect(url).await?;
@@ -510,7 +528,7 @@ pub async fn durable_application(
             restored.push((room, store, state, access));
         }
         for (room, store, state, access) in restored {
-            let session = start(state, Some(store.clone()))?;
+            let session = start(state, Some(store.clone()), l.batching)?;
             l.rooms.write().await.insert(
                 room,
                 Room {

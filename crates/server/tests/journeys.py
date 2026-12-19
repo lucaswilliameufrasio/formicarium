@@ -17,9 +17,9 @@ from websockets.sync.client import connect
 
 
 @contextmanager
-def server(graceful=False):
+def server(graceful=False, **extra):
     env = dict(os.environ, FORMICARIUM_RATE="12", FORMICARIUM_FRAME_BYTES="1024",
-               FORMICARIUM_METRICS_TOKEN="test-only")
+               FORMICARIUM_METRICS_TOKEN="test-only", **extra)
     env.pop("FORMICARIUM_DATABASE_URL", None)
     if "FORMICARIUM_TEST_DATABASE_URL" in env:
         env["FORMICARIUM_DATABASE_URL"] = env["FORMICARIUM_TEST_DATABASE_URL"]
@@ -144,10 +144,31 @@ if "FORMICARIUM_TEST_DATABASE_URL" in os.environ:
             "SELECT r.version, max(c.version) FROM atlas_rooms r JOIN atlas_checkpoints c"
             " USING (session_id) WHERE session_id=%s GROUP BY r.version", (room,)).fetchone()
         assert head == checkpoint, (head, checkpoint)
+    # SIGKILL while a group commit may be in flight: every acknowledged event
+    # must survive, and a batch is never half applied.
+    with server(FORMICARIUM_BATCH_WAIT_MS="20") as addr, ws(t1, room) as a:
+        assert read(a)["version"] == head
+        for _ in range(10):
+            a.send(json.dumps(dict(type="command", action="propose_transfer", to=2, amount=1)))
+        acked = []
+        while len(acked) < 3:
+            message = read(a)
+            if message["type"] == "update":
+                acked.append(message)
+        req = urllib.request.Request(f"http://{addr}/metrics",
+                                     headers={"Authorization": "Bearer test-only"})
+        data = urllib.request.urlopen(req, timeout=3).read().decode()
+        events = int(data.split("atlas_committed_events_total ")[1].split()[0])
+        commits = int(data.split("atlas_commits_total ")[1].split()[0])
+        assert events > commits, (events, commits)
     with server() as addr, ws(t1, room) as a:
         state = read(a)
-        assert state["version"] == head and state["proposals"][-1]["id"] == 4
+        assert state["version"] >= acked[-1]["version"]
+        ids = {proposal["id"] for proposal in state["proposals"]}
+        assert {m["event"]["proposal_id"] for m in acked} <= ids
+        # The restored room is a prefix of the journal: one version per proposal.
+        assert state["version"] - head == max(ids) - 4, (state["version"], head, ids)
         api("revoke", **host)
         closed(a)
         ws(t1, room, 401)
-        print("PASS PostgreSQL: SIGKILL, identical snapshot, SIGTERM checkpoint, proposal sequence, revocation")
+        print("PASS PostgreSQL: SIGKILL, identical snapshot, SIGTERM checkpoint, SIGKILL during group commit, proposal sequence, revocation")

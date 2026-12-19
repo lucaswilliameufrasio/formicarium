@@ -298,6 +298,179 @@ mod tests {
             .unwrap();
     }
 
+    fn command(action: &str, region: Option<u32>, to: Option<u32>) -> ClientMessage {
+        ClientMessage::Command {
+            id: Some(action.into()),
+            action: action.into(),
+            region,
+            to,
+            amount: to.map(|_| 5),
+            proposal_id: None,
+        }
+    }
+
+    async fn player(session: &SessionHandle, id: u32) -> mpsc::Receiver<ServerMessage> {
+        let (tx, mut rx) = mpsc::channel(64);
+        session
+            .register(id as u64, ClientRole::Player(id), tx)
+            .await
+            .unwrap();
+        assert!(matches!(
+            rx.recv().await,
+            Some(ServerMessage::Snapshot { .. })
+        ));
+        rx
+    }
+
+    async fn next(rx: &mut mpsc::Receiver<ServerMessage>) -> Option<ServerMessage> {
+        tokio::time::timeout(Duration::from_secs(3), rx.recv())
+            .await
+            .expect("no message within 3 s")
+    }
+
+    /// A wait window makes the batch deterministic: all four commands are
+    /// queued before it closes.
+    fn windowed() -> Batching {
+        Batching {
+            max_events: 64,
+            max_wait: Duration::from_millis(300),
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires isolated FORMICARIUM_TEST_DATABASE_URL"]
+    async fn group_commit_keeps_order_and_releases_replies_after_commit() {
+        let _guard = PG.lock().await;
+        let store = store(&url(), "group", 256).await;
+        let state = SessionState::new(Default::default()).unwrap();
+        let metrics = state.metrics.clone();
+        store
+            .create(&state, r#"{"host":"","invitations":{},"sessions":{}}"#)
+            .await
+            .unwrap();
+        let session = start(state, Some(store.clone()), windowed()).unwrap();
+        let mut p1 = player(&session, 1).await;
+        let mut p2 = player(&session, 2).await;
+        for (client, message) in [
+            (1, command("claim", Some(0), None)),
+            (2, command("claim", Some(0), None)),
+            (1, command("upgrade", None, None)),
+            (2, command("propose_transfer", None, Some(1))),
+        ] {
+            session.send_command(client, message).await.unwrap();
+        }
+        // Player 2 sees the three accepted events in serial order, then the
+        // conflict that was evaluated against the uncommitted claim.
+        let mut versions = Vec::new();
+        for _ in 0..3 {
+            match next(&mut p2).await {
+                Some(ServerMessage::Update { version, .. }) => versions.push(version),
+                other => panic!("expected update, got {other:?}"),
+            }
+        }
+        assert_eq!(versions, [1, 2, 3]);
+        match next(&mut p2).await {
+            Some(ServerMessage::Error {
+                code, request_id, ..
+            }) => {
+                assert_eq!(
+                    (code.as_str(), request_id.as_deref()),
+                    ("conflict", Some("claim"))
+                );
+            }
+            other => panic!("expected conflict, got {other:?}"),
+        }
+        // Each update carries player 1's economy after that event: the claim
+        // still shows the wood the upgrade later in the same batch spends.
+        let initial = SessionState::new(Default::default()).unwrap().view(1);
+        for expected_level in [0, 1] {
+            match next(&mut p1).await {
+                Some(ServerMessage::Update {
+                    private: Some(view),
+                    ..
+                }) => {
+                    assert_eq!(view.economy.level, expected_level);
+                    assert_eq!(view.economy.wood, initial.wood - 10 * expected_level as i64);
+                }
+                other => panic!("expected private update, got {other:?}"),
+            }
+        }
+        assert_eq!(metrics.get("commits_total"), 1);
+        assert_eq!(metrics.get("committed_events_total"), 3);
+        assert_eq!(metrics.get("accepted_total"), 3);
+        let live = session.audit().await.unwrap();
+        let restored = store.restore(Default::default()).await.unwrap().state;
+        assert_eq!(restored.audit(), live);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires isolated FORMICARIUM_TEST_DATABASE_URL"]
+    async fn failed_batch_is_never_acknowledged_or_broadcast() {
+        let _guard = PG.lock().await;
+        let store = store(&url(), "fail", 256).await;
+        let state = SessionState::new(Default::default()).unwrap();
+        store
+            .create(&state, r#"{"host":"","invitations":{},"sessions":{}}"#)
+            .await
+            .unwrap();
+        let session = start(state, Some(store.clone()), windowed()).unwrap();
+        let mut p1 = player(&session, 1).await;
+        let mut p2 = player(&session, 2).await;
+        // Another writer moves the room version, so the batch commit fails.
+        store
+            .db
+            .execute(
+                "UPDATE atlas_rooms SET version=version+100 WHERE session_id=$1",
+                &[&store.room],
+            )
+            .await
+            .unwrap();
+        session
+            .send_command(1, command("claim", Some(0), None))
+            .await
+            .unwrap();
+        session
+            .send_command(2, command("claim", Some(0), None))
+            .await
+            .unwrap();
+        // Neither the accepted claim nor the deferred conflict is delivered;
+        // the actor stops and closes both queues.
+        assert!(next(&mut p1).await.is_none());
+        assert!(next(&mut p2).await.is_none());
+        let events: i64 = store
+            .db
+            .query_one(
+                "SELECT count(*) FROM atlas_events WHERE session_id=$1",
+                &[&store.room],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(events, 0);
+    }
+
+    #[tokio::test]
+    async fn rejection_without_open_batch_is_immediate() {
+        let session = start(
+            SessionState::new(Default::default()).unwrap(),
+            None,
+            Batching {
+                max_events: 64,
+                max_wait: Duration::from_secs(30),
+            },
+        )
+        .unwrap();
+        let mut p1 = player(&session, 1).await;
+        session
+            .send_command(1, command("claim", Some(999), None))
+            .await
+            .unwrap();
+        let reply = tokio::time::timeout(Duration::from_millis(500), p1.recv())
+            .await
+            .expect("rejection waited for the batch window");
+        assert!(matches!(reply, Some(ServerMessage::Error { .. })));
+    }
+
     /// Prints the commit latency the server records; run with --nocapture.
     #[tokio::test]
     #[ignore = "requires isolated FORMICARIUM_TEST_DATABASE_URL"]
@@ -715,7 +888,8 @@ impl Store {
     /// than the previous one. Returns the checkpointed version, if any.
     pub async fn commit(&self, state: &SessionState, previous: u64) -> Result<Option<u64>, String> {
         let batch =
-            serde_json::to_string(&state.pending.iter().map(|v| &v.0).collect::<Vec<_>>()).unwrap();
+            serde_json::to_string(&state.pending.iter().map(|v| &v.event).collect::<Vec<_>>())
+                .unwrap();
         let version = state.version as i64;
         let checkpoint = state.version - state.checkpoint_version >= self.checkpoint_every;
         let n = if checkpoint {
