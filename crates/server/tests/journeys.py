@@ -8,6 +8,7 @@ import os
 import secrets
 import signal
 import subprocess
+import time
 import urllib.error
 import urllib.request
 from contextlib import contextmanager
@@ -18,8 +19,8 @@ from websockets.sync.client import connect
 
 @contextmanager
 def server(graceful=False, **extra):
-    env = dict(os.environ, FORMICARIUM_RATE="12", FORMICARIUM_FRAME_BYTES="1024",
-               FORMICARIUM_METRICS_TOKEN="test-only", **extra)
+    env = dict(os.environ, **{"FORMICARIUM_RATE": "12", "FORMICARIUM_FRAME_BYTES": "1024",
+                              "FORMICARIUM_METRICS_TOKEN": "test-only", **extra})
     env.pop("FORMICARIUM_DATABASE_URL", None)
     if "FORMICARIUM_TEST_DATABASE_URL" in env:
         env["FORMICARIUM_DATABASE_URL"] = env["FORMICARIUM_TEST_DATABASE_URL"]
@@ -73,6 +74,13 @@ def read(s):
 def cmd(s, action, **fields):
     s.send(json.dumps(dict(type="command", action=action, **fields)))
     return read(s)
+
+
+def metric(name):
+    req = urllib.request.Request(f"http://{addr}/metrics",
+                                 headers={"Authorization": "Bearer test-only"})
+    data = urllib.request.urlopen(req, timeout=3).read().decode()
+    return int(data.split(f"atlas_{name} ")[1].split()[0])
 
 
 def closed(s):
@@ -155,11 +163,7 @@ if "FORMICARIUM_TEST_DATABASE_URL" in os.environ:
             message = read(a)
             if message["type"] == "update":
                 acked.append(message)
-        req = urllib.request.Request(f"http://{addr}/metrics",
-                                     headers={"Authorization": "Bearer test-only"})
-        data = urllib.request.urlopen(req, timeout=3).read().decode()
-        events = int(data.split("atlas_committed_events_total ")[1].split()[0])
-        commits = int(data.split("atlas_commits_total ")[1].split()[0])
+        events, commits = metric("committed_events_total"), metric("commits_total")
         assert events > commits, (events, commits)
     with server() as addr, ws(t1, room) as a:
         state = read(a)
@@ -168,7 +172,40 @@ if "FORMICARIUM_TEST_DATABASE_URL" in os.environ:
         assert {m["event"]["proposal_id"] for m in acked} <= ids
         # The restored room is a prefix of the journal: one version per proposal.
         assert state["version"] - head == max(ids) - 4, (state["version"], head, ids)
+    # Journal compaction: frequent checkpoints let the room prune its journal
+    # behind the older checkpoint, and the room still restores after SIGKILL.
+    with server(FORMICARIUM_CHECKPOINT_EVERY="4", FORMICARIUM_RATE="1000") as addr, \
+            ws(t1, room) as a:
+        read(a)
+        for _ in range(20):
+            a.send(json.dumps(dict(type="command", action="propose_transfer", to=2, amount=1)))
+        updates = 0
+        while updates < 20:
+            updates += read(a)["type"] == "update"
+        with ws(t1, room) as fresh:
+            compacted = read(fresh)
+        with psycopg.connect(os.environ["FORMICARIUM_TEST_DATABASE_URL"]) as db:
+            # Journal rows hold whole batches; every event up to the older
+            # full checkpoint goes (retention 0), the rest stays.
+            for _ in range(50):
+                oldest, kept = db.execute(
+                    "SELECT min(version), count(*) FROM atlas_events WHERE session_id=%s",
+                    (room,)).fetchone()
+                older = db.execute(
+                    "SELECT version FROM atlas_checkpoints WHERE session_id=%s"
+                    " AND state IS NOT NULL ORDER BY version DESC OFFSET 1 LIMIT 1",
+                    (room,)).fetchone()[0]
+                pruned = metric("journal_pruned_events_total")
+                if oldest > older and pruned == older:
+                    break
+                time.sleep(0.1)
+            assert oldest > older and pruned == older, (oldest, older, kept, pruned)
+            assert kept < 12 and compacted["version"] > 30, (kept, compacted["version"])
+        assert metric("compactions_total") >= 1 and metric("compaction_failures_total") == 0
+    with server() as addr, ws(t1, room) as a:
+        assert read(a) == compacted
+        assert metric("restored_events_total") < 12
         api("revoke", **host)
         closed(a)
         ws(t1, room, 401)
-        print("PASS PostgreSQL: SIGKILL, identical snapshot, SIGTERM checkpoint, SIGKILL during group commit, proposal sequence, revocation")
+        print("PASS PostgreSQL: SIGKILL, identical snapshot, SIGTERM checkpoint, SIGKILL during group commit, proposal sequence, journal compaction, revocation")

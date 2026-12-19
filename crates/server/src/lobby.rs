@@ -94,6 +94,7 @@ struct Lobby {
     frame: usize,
     next: Arc<AtomicU64>,
     checkpoint_every: u64,
+    journal_retain: Option<u64>,
     batching: Batching,
 }
 pub(super) struct SocketState {
@@ -158,6 +159,8 @@ async fn create(State(l): State<Lobby>, Json(Name { room }): Json<Name>) -> Api 
         db,
         room: room.clone(),
         checkpoint_every: l.checkpoint_every,
+        journal_retain: l.journal_retain,
+        compacting: Default::default(),
     });
     if let Some(s) = &store {
         s.create(&state, &serde_json::to_string(&access).unwrap())
@@ -385,6 +388,11 @@ impl Lobby {
             "checkpoints_rejected_total",
             "committed_events_total",
             "rooms",
+            "compactions_total",
+            "compaction_failures_total",
+            "journal_pruned_events_total",
+            "restore_microseconds_total",
+            "restored_events_total",
         ] {
             metrics.add(key, 0);
         }
@@ -400,6 +408,7 @@ impl Lobby {
             frame: 16384,
             next: Arc::new(AtomicU64::new(1)),
             checkpoint_every: store::DEFAULT_CHECKPOINT_EVERY,
+            journal_retain: Some(0),
             batching: Batching::default(),
         }
     }
@@ -494,6 +503,19 @@ pub async fn durable_application(
             }
         }
     }
+    if let Ok(value) = std::env::var("FORMICARIUM_JOURNAL_RETAIN") {
+        l.journal_retain = if value == "all" {
+            None
+        } else {
+            Some(
+                value
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|v| *v <= 1 << 40)
+                    .ok_or("invalid FORMICARIUM_JOURNAL_RETAIN")?,
+            )
+        };
+    }
     if let Ok(value) = std::env::var("FORMICARIUM_BATCH_WAIT_MS") {
         let ms = value
             .parse::<u64>()
@@ -518,8 +540,16 @@ pub async fn durable_application(
                 db: db.clone(),
                 room: room.clone(),
                 checkpoint_every: l.checkpoint_every,
+                journal_retain: l.journal_retain,
+                compacting: Default::default(),
             };
+            let started = std::time::Instant::now();
             let room_state = store.restore(config.clone()).await?;
+            l.metrics.add(
+                "restore_microseconds_total",
+                started.elapsed().as_micros() as u64,
+            );
+            l.metrics.add("restored_events_total", room_state.replayed);
             let mut state = room_state.state;
             state.metrics = l.metrics.clone();
             l.metrics

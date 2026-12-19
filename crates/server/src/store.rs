@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::atomic::AtomicBool;
 use tokio_postgres::{Client as Pg, NoTls};
 
 #[cfg(test)]
@@ -18,6 +19,8 @@ mod tests {
             db,
             room: format!("{room}{}", std::process::id()),
             checkpoint_every,
+            journal_retain: None,
+            compacting: Default::default(),
         }
     }
 
@@ -223,6 +226,144 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "requires isolated FORMICARIUM_TEST_DATABASE_URL"]
+    async fn compaction_prunes_only_a_verified_journal() {
+        let _guard = PG.lock().await;
+        let mut store = store(&url(), "compact", 4).await;
+        let mut live = SessionState::new(Default::default()).unwrap();
+        store
+            .create(&live, r#"{"host":"","invitations":{},"sessions":{}}"#)
+            .await
+            .unwrap();
+        for i in 0..10 {
+            let e = event(&mut live, i);
+            commit(&store, &mut live, e).await;
+        }
+        let config = SessionConfig::default();
+        let (db, room) = (store.db.clone(), store.room.clone());
+        let events = || async {
+            db.query(
+                "SELECT version FROM atlas_events WHERE session_id=$1 ORDER BY version",
+                &[&room],
+            )
+            .await
+            .unwrap()
+            .iter()
+            .map(|row| row.get::<_, i64>(0))
+            .collect::<Vec<_>>()
+        };
+        let sql = |sql: &'static str| {
+            let (db, room) = (db.clone(), room.clone());
+            async move { db.execute(sql, &[&room]).await.unwrap() }
+        };
+        assert_eq!(store.compact(&config).await, Ok(Compaction::Skipped));
+
+        // The newer checkpoint no longer matches what the journal replays to:
+        // nothing is deleted.
+        store.journal_retain = Some(2);
+        sql("UPDATE atlas_checkpoints SET audit=replace(audit,'\"tick\":','\"tick\":9') WHERE session_id=$1 AND version=8").await;
+        assert!(store.compact(&config).await.is_err());
+        assert_eq!(events().await, (1..=10).collect::<Vec<_>>());
+        sql("UPDATE atlas_checkpoints SET audit=replace(audit,'\"tick\":9','\"tick\":') WHERE session_id=$1 AND version=8").await;
+
+        // A pruning statement that dies before committing (the backend is
+        // terminated mid-transaction) leaves the journal as it was.
+        let (victim, connection) = tokio_postgres::connect(&url(), NoTls).await.unwrap();
+        tokio::spawn(connection);
+        victim.batch_execute("BEGIN").await.unwrap();
+        let pid: i32 = victim
+            .query_one("SELECT pg_backend_pid()", &[])
+            .await
+            .unwrap()
+            .get(0);
+        let n: i64 = victim
+            .query_one(PRUNE, &[&room, &8i64])
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(n, 8);
+        db.execute("SELECT pg_terminate_backend($1)", &[&pid])
+            .await
+            .unwrap();
+        assert!(victim.batch_execute("COMMIT").await.is_err());
+        assert_eq!(events().await, (1..=10).collect::<Vec<_>>());
+
+        // Retention keeps two versions behind the older checkpoint (4).
+        assert_eq!(store.compact(&config).await, Ok(Compaction::Pruned(2)));
+        assert_eq!(store.compact(&config).await, Ok(Compaction::Skipped));
+        store.journal_retain = Some(0);
+        assert_eq!(store.compact(&config).await, Ok(Compaction::Pruned(2)));
+        assert_eq!(events().await, (5..=10).collect::<Vec<_>>());
+
+        let r = store.restore(config.clone()).await.unwrap();
+        assert_eq!(audit(&r.state), audit(&live));
+        assert_eq!((r.state.checkpoint_version, r.replayed), (8, 2));
+
+        // The older checkpoint still restores the room on its own.
+        sql(
+            "UPDATE atlas_checkpoints SET state='{\"format\":1}' WHERE session_id=$1 AND version=8",
+        )
+        .await;
+        let r = store.restore(config.clone()).await.unwrap();
+        assert_eq!(audit(&r.state), audit(&live));
+        assert_eq!((r.state.checkpoint_version, r.replayed), (4, 6));
+
+        // With no valid checkpoint left the pruned journal cannot rebuild the
+        // room from genesis, and startup stops instead of guessing.
+        sql(
+            "UPDATE atlas_checkpoints SET state='{\"format\":1}' WHERE session_id=$1 AND version=4",
+        )
+        .await;
+        assert!(store.restore(config).await.is_err());
+    }
+
+    #[tokio::test]
+    #[ignore = "requires isolated FORMICARIUM_TEST_DATABASE_URL"]
+    async fn compaction_races_commits_on_another_connection() {
+        let _guard = PG.lock().await;
+        let store = store(&url(), "race", 4).await;
+        let (other, connection) = tokio_postgres::connect(&url(), NoTls).await.unwrap();
+        tokio::spawn(connection);
+        let compactor = Store {
+            db: Arc::new(other),
+            journal_retain: Some(0),
+            ..store.clone()
+        };
+        let mut live = SessionState::new(Default::default()).unwrap();
+        store
+            .create(&live, r#"{"host":"","invitations":{},"sessions":{}}"#)
+            .await
+            .unwrap();
+        let config = SessionConfig::default();
+        let mut pruned = 0;
+        for i in 0..60 {
+            let e = event(&mut live, i);
+            let (_, result) =
+                tokio::join!(commit(&store, &mut live, e), compactor.compact(&config));
+            if let Compaction::Pruned(n) = result.unwrap() {
+                pruned += n;
+            }
+        }
+        let r = store.restore(config.clone()).await.unwrap();
+        assert_eq!(audit(&r.state), audit(&live));
+        assert_eq!(r.state.checkpoint_version, 60);
+        let oldest: i64 = store
+            .db
+            .query_one(
+                "SELECT min(version) FROM atlas_events WHERE session_id=$1",
+                &[&store.room],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        // Every event up to the older checkpoint went, none after it.
+        assert!(
+            pruned >= 52 && oldest as u64 == pruned + 1,
+            "{pruned} {oldest}"
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "requires isolated FORMICARIUM_TEST_DATABASE_URL"]
     async fn migrates_001_rooms_to_checkpoints() {
         let _guard = PG.lock().await;
         let schema = format!("mig{}", std::process::id());
@@ -260,17 +401,54 @@ mod tests {
             ))
             .await
             .unwrap();
+        // A migration interrupted mid-transaction leaves the 001 schema.
+        let (victim, connection) = tokio_postgres::connect(&url(), NoTls).await.unwrap();
+        tokio::spawn(connection);
+        victim
+            .batch_execute(&format!(
+                "BEGIN; SET LOCAL search_path TO {schema}; {}",
+                include_str!("../migrations/002_checkpoints.sql")
+            ))
+            .await
+            .unwrap();
+        let pid: i32 = victim
+            .query_one("SELECT pg_backend_pid()", &[])
+            .await
+            .unwrap()
+            .get(0);
+        admin
+            .execute("SELECT pg_terminate_backend($1)", &[&pid])
+            .await
+            .unwrap();
+        let checkpoints: Option<String> = admin
+            .query_one("SELECT to_regclass('atlas_checkpoints')::text", &[])
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(checkpoints, None);
+
         let sep = if url().contains('?') { '&' } else { '?' };
         let scoped = format!("{}{sep}options=-c%20search_path%3D{schema}", url());
         let store = Store {
             db: connect(&scoped, None).await.unwrap().0,
             room: "good".into(),
             checkpoint_every: 256,
+            journal_retain: Some(0),
+            compacting: Default::default(),
         };
         let r = store.restore(Default::default()).await.unwrap();
         assert_eq!(audit(&r.state), audit(&good));
         assert!(r.needs_checkpoint, "legacy rooms get a full checkpoint");
+        // Only one full checkpoint will exist: the journal stays whole.
+        assert_eq!(
+            store.compact(&Default::default()).await,
+            Ok(Compaction::Skipped)
+        );
         store.checkpoint(&r.state).await.unwrap();
+        assert_eq!(
+            store.compact(&Default::default()).await,
+            Ok(Compaction::Skipped)
+        );
         let r = store.restore(Default::default()).await.unwrap();
         assert_eq!((r.state.checkpoint_version, r.needs_checkpoint), (6, false));
         let applied: Vec<i32> = store
@@ -494,6 +672,8 @@ mod tests {
             db: a.clone(),
             room: "only_a".into(),
             checkpoint_every: 256,
+            journal_retain: None,
+            compacting: Default::default(),
         };
         store
             .create(
@@ -558,6 +738,30 @@ pub(super) struct Store {
     pub db: Arc<Pg>,
     pub room: String,
     pub checkpoint_every: u64,
+    /// Versions of journal kept behind the older full checkpoint when
+    /// compacting; `None` keeps the whole journal.
+    pub journal_retain: Option<u64>,
+    /// Set while a compaction of this room runs, so they never overlap.
+    pub compacting: Arc<AtomicBool>,
+}
+
+/// Delete journal rows up to a cut, only while a full checkpoint at or after
+/// the cut exists. A row holds one committed batch, so it returns the number of
+/// events removed. One statement: a crash leaves the journal untouched.
+const PRUNE: &str = "WITH pruned AS (
+        DELETE FROM atlas_events WHERE session_id=$1 AND version<=$2
+        AND EXISTS (SELECT 1 FROM atlas_checkpoints c WHERE c.session_id=$1
+                    AND c.version>=$2 AND c.state IS NOT NULL)
+        RETURNING batch)
+    SELECT coalesce(sum(json_array_length(batch::json)), 0)::bigint FROM pruned";
+
+/// Outcome of one compaction attempt.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Compaction {
+    /// Fewer than two full checkpoints, or nothing old enough to prune.
+    Skipped,
+    /// The older checkpoint replayed to the newer one; this many events went.
+    Pruned(u64),
 }
 
 /// Result of restoring one room.
@@ -568,6 +772,8 @@ pub(super) struct Restored {
     pub rejected: u64,
     /// The room should be checkpointed before its actor starts.
     pub needs_checkpoint: bool,
+    /// Journal events replayed on top of the restored checkpoint.
+    pub replayed: u64,
 }
 
 fn error(e: tokio_postgres::Error) -> String {
@@ -844,8 +1050,10 @@ impl Store {
         Ok(())
     }
 
-    /// Replay journal batches after `state.version` up to `until`.
-    async fn replay_until(&self, state: &mut SessionState, until: u64) -> Result<(), String> {
+    /// Replay journal batches after `state.version` up to `until`; returns
+    /// the number of events applied.
+    async fn replay_until(&self, state: &mut SessionState, until: u64) -> Result<u64, String> {
+        let start = state.version;
         let rows = self
             .db
             .query_raw(
@@ -873,7 +1081,7 @@ impl Store {
         if state.version != until {
             return Err("journal gap".into());
         }
-        Ok(())
+        Ok(state.version - start)
     }
 
     /// Rebuild a room from its newest valid checkpoint plus later events.
@@ -911,7 +1119,7 @@ impl Store {
             let loaded = match text {
                 Some(text) => from_snapshot(config.clone(), &text),
                 None => match SessionState::new(config.clone()) {
-                    Ok(mut state) => self.replay_until(&mut state, version).await.map(|()| state),
+                    Ok(mut state) => self.replay_until(&mut state, version).await.map(|_| state),
                     Err(e) => Err(e),
                 },
             }
@@ -950,7 +1158,7 @@ impl Store {
             Some((state, legacy)) => (state, !legacy),
             None => (SessionState::new(config)?, false),
         };
-        self.replay_until(&mut state, head).await?;
+        let replayed = self.replay_until(&mut state, head).await?;
         let needs_checkpoint = !full
             || rejected > 0
             || state.version - state.checkpoint_version >= self.checkpoint_every;
@@ -959,6 +1167,7 @@ impl Store {
             access: row.get(2),
             rejected,
             needs_checkpoint,
+            replayed,
         })
     }
 
@@ -1047,5 +1256,83 @@ impl Store {
             return Err("stale room version".into());
         }
         Ok(())
+    }
+
+    /// Prune journal events behind the older of the two newest full
+    /// checkpoints, after proving that it replays to the newer one.
+    ///
+    /// The newer checkpoint's audit was taken from the live room, so a match
+    /// verifies both the older snapshot and every event between them. The
+    /// delete is one statement that only runs while a full checkpoint at or
+    /// after the cut still exists, so the room always stays restorable;
+    /// concurrent commits only add versions above the head and are unaffected.
+    pub async fn compact(&self, config: &SessionConfig) -> Result<Compaction, String> {
+        let Some(retain) = self.journal_retain else {
+            return Ok(Compaction::Skipped);
+        };
+        let rows = self
+            .db
+            .query(
+                "SELECT version,state,audit FROM atlas_checkpoints
+                 WHERE session_id=$1 AND state IS NOT NULL ORDER BY version DESC LIMIT 2",
+                &[&self.room],
+            )
+            .await
+            .map_err(error)?;
+        let [newer, older] = rows.as_slice() else {
+            return Ok(Compaction::Skipped);
+        };
+        let older_version = older.get::<_, i64>(0) as u64;
+        let cut = older_version.saturating_sub(retain);
+        let oldest: Option<i64> = self
+            .db
+            .query_one(
+                "SELECT min(version) FROM atlas_events WHERE session_id=$1",
+                &[&self.room],
+            )
+            .await
+            .map_err(error)?
+            .get(0);
+        if cut == 0 || oldest.is_none_or(|v| v as u64 > cut) {
+            return Ok(Compaction::Skipped);
+        }
+        let mut state = from_snapshot(config.clone(), older.get(1))?;
+        if state.version != older_version || audit(&state) != older.get::<_, String>(2) {
+            return Err("older checkpoint does not match its audit".into());
+        }
+        self.replay_until(&mut state, newer.get::<_, i64>(0) as u64)
+            .await?;
+        if audit(&state) != newer.get::<_, String>(2) {
+            return Err("journal does not replay to the newer checkpoint".into());
+        }
+        let pruned: i64 = self
+            .db
+            .query_one(PRUNE, &[&self.room, &(cut as i64)])
+            .await
+            .map_err(error)?
+            .get(0);
+        Ok(Compaction::Pruned(pruned as u64))
+    }
+
+    /// Run `compact` in the background unless one is already running.
+    pub fn spawn_compaction(&self, config: SessionConfig, metrics: Arc<lobby::Metrics>) {
+        if self.journal_retain.is_none() || self.compacting.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let store = self.clone();
+        tokio::spawn(async move {
+            match store.compact(&config).await {
+                Ok(Compaction::Pruned(n)) => {
+                    metrics.add("compactions_total", 1);
+                    metrics.add("journal_pruned_events_total", n);
+                }
+                Ok(Compaction::Skipped) => {}
+                Err(e) => {
+                    eprintln!("room {}: compaction refused: {e}", store.room);
+                    metrics.add("compaction_failures_total", 1);
+                }
+            }
+            store.compacting.store(false, Ordering::Release);
+        });
     }
 }

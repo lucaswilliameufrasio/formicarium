@@ -1004,6 +1004,7 @@ impl Batch {
                     Ok(Some(checkpoint)) => {
                         state.checkpoint_version = checkpoint;
                         state.metrics.add("checkpoints_total", 1);
+                        store.spawn_compaction(state.config.clone(), state.metrics.clone());
                     }
                     Ok(None) => {}
                     Err(err) => {
