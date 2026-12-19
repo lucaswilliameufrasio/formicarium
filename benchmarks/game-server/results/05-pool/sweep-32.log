@@ -1,0 +1,2 @@
+{"rooms": 16, "room_rate": 1000, "offered_cmd_s": 16000, "achieved_cmd_s": 15996.5, "latency_p95_ms": 15.416, "evictions_delta": 16, "slow_readers_closed": 16, "driver_cpu_percent_max": 25.8, "healthy": true, "reasons": []}
+{"rooms": 63, "room_rate": 1000, "offered_cmd_s": 63000, "achieved_cmd_s": 62951.6, "latency_p95_ms": 49.718, "evictions_delta": 63, "slow_readers_closed": 63, "driver_cpu_percent_max": 45.0, "healthy": true, "reasons": []}

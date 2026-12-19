@@ -444,7 +444,7 @@ reached 86–88 % of a core there, just under the driver-bound flag, so treat
 63,000 commands/s as a lower bound set by the driver. Memory grows with rooms
 and connections (about 1 MiB per room with its seven sockets), not with load.
 
-**PostgreSQL, scale.** All rooms share one database connection. Every slow
+**PostgreSQL, scale.** All rooms share one database connection (before the pool below). Every slow
 reader was evicted in every step of both runs:
 
 | Rooms | Offered cmd/s | Achieved cmd/s | p50 ms | p95 ms | Events/commit | Room commit ms | Healthy |
@@ -500,8 +500,7 @@ Yes, and it moved from the room to the process:
   their commits queue on a single backend and the commit time each room sees
   grows with the number of rooms (3 ms for one, 35–49 ms for 16, 137–180 ms
   for 63). Server CPU stays at 25–36 %, so the server is waiting, not working.
-  More database connections (a pool, or one per group of rooms) are the next
-  step; this milestone did not change that.
+  That limit was removed right after, see the next section.
 
 **Variance.** Memory results differ between runs by tenths of a millisecond.
 With PostgreSQL, p95 at low load differs by up to 15 ms (run-a's first steps
@@ -509,6 +508,42 @@ ran right after the database was created) and the saturated steps vary by
 about 20 % (5,217–6,118 commands/s for 16 rooms at 16,000 offered, 5,347–7,112
 for 63 rooms at 63,000). The 04 campaign's plateau moved between 465 and 699
 commands/s. Treat ceilings as ranges.
+
+### Follow-up: a pool of database connections (2026-12-19)
+
+Since `b60a464` the server opens `FORMICARIUM_DATABASE_POOL` connections
+(1–64, default 8) and pins each room to one of them in rotation, so a room's
+commits stay ordered while different rooms commit in parallel. Results at the
+clean revision `92f7ac3` are in `results/05-pool/`.
+
+Pool size sweep, one execution per size, on the steps that saturated with one
+connection (1,000 offered commands/s per room):
+
+| Pool | 16 rooms: achieved cmd/s | p95 ms | 63 rooms: achieved cmd/s | p95 ms | Room commit ms (63) | Server CPU % (63) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 5,065 | 168 | 5,650 | 552 | 177 | 27 |
+| 2 | 6,720 | 99 | 7,348 | 320 | 138 | 33 |
+| 4 | 11,777 | 62 | 13,350 | 241 | 76 | 62 |
+| 8 | 14,962 | 45 | 24,878 | 120 | 40 | 108 |
+| 16 | 15,996 | 12 | 44,646 | 59 | 22 | 187 |
+| 32 | 15,997 | 15 | 62,952 | 50 | 15 | 270 |
+
+`POOL=1` reproduces the earlier ceiling, and throughput then grows almost
+linearly with connections until the offered load is met: 16 rooms are healthy
+from 4 connections, 63 rooms at 63,000 offered commands/s from 16. With 32
+connections the busiest driver worker used 45 % of a core, so 63,000 is again
+the offered load, not a server limit. Each connection is one PostgreSQL backend,
+so the pool size has to fit the database's `max_connections` (100 by default)
+together with everything else using it.
+
+Two runs of the full matrix with the default pool of 8 (`run-a`/`run-b`):
+every step up to 16 rooms × 1,000 commands/s (16,000 offered) was healthy in
+both, with p95 20–23 ms there; 63 rooms reached 24,105–24,610 commands/s at
+63,000 offered and 17,553–24,983 at 25,200 (healthy in run-a, 0.6965 of the
+offered load in run-b). Every slow reader was evicted in every step. The
+single-room 04 campaign is unchanged by the pool, as expected for one room:
+healthy at 400, unhealthy at 1,000 with 459–616 commands/s, and recovery exact
+(version 22) in both runs.
 
 ## Limits
 

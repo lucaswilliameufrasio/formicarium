@@ -226,11 +226,21 @@ An interrupted connection may lose the confirmation of a committed command:
 reconnect and inspect the snapshot before retrying. Between checkpoints, the
 events after the latest checkpoint are verified only by replay, not by a stored
 audit until compaction replays them against the next one. There is no automatic
-failover or offline tick catch-up. Every room in a process commits through one
-shared PostgreSQL connection, so commits from different rooms queue on a single
-backend. Group commit keeps that queue short, but it sets a process-wide ceiling:
-about 360–480 commits/s, or 5,200–7,100 commands/s with 16 or 63 rooms, in
-`benchmarks/game-server` (#19). Kyber remains a lab dependency; room commits use PostgreSQL directly.
+failover or offline tick catch-up. 
+
+**Connection pool.** `FORMICARIUM_DATABASE_POOL` (1–64, default 8) sets how
+many PostgreSQL connections the server opens. Each room is pinned to one of
+them in rotation, so its commits stay ordered while different rooms commit in
+parallel. With one connection, commits from every room queued on a single
+backend and the process topped out at about 5,000–7,000 commands/s whatever the
+number of rooms; throughput grows almost linearly with the pool, and 63 rooms
+at 63,000 offered commands/s were healthy with 16 connections
+(`benchmarks/game-server`, follow-up to #19). Each connection is a database
+backend, so keep the pool within `max_connections`. Ownership covers every
+connection: the first one holds the owner lock and startup waits until no extra
+connection of an earlier owner is alive (they hold a shared lock); if the first
+connection is lost, the extra ones are closed at once, so the server stops
+writing. `atlas_database_connections` reports the pool size. Kyber remains a lab dependency; room commits use PostgreSQL directly.
 
 ## Economy
 
@@ -398,7 +408,10 @@ negative-balance constraint, a journal gap, a configuration mismatch, migrating 
 migration interrupted mid-transaction, which leaves the 001 schema), journal
 compaction (a refused verification, retention, a pruning transaction whose
 backend dies before committing, restoring from either remaining checkpoint and
-refusing genesis once the journal is pruned), compaction on a second connection
+refusing genesis once the journal is pruned), the connection pool (rooms
+rotate over connections; a live owner, a stale extra connection of an earlier
+owner and losing the first connection all keep a second server out, and the
+last closes the extra connections), compaction on a second connection
 racing 60 commits, and the flat commit latency with up to 1,000 open proposals. They share one database
 lock and run one at a time. `journeys.py` with PostgreSQL also checks that SIGTERM
 exits with code 0 after checkpointing the room at its current version, and that a

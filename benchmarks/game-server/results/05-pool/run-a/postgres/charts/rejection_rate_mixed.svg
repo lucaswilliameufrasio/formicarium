@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="470" viewBox="0 0 900 470">
+<rect width="100%" height="100%" fill="#ffffff"/>
+<text x="82" y="25" font-family="sans-serif" font-size="16" font-weight="bold" fill="#111">mixed: rejection rates vs offered load</text>
+<text x="82" y="456" font-family="sans-serif" font-size="11" fill="#555">seed=7, warmups=1, reps=2; x is nominal offered commands/s (2 players); budgets p95&lt;=250ms, ratio&gt;=0.7</text>
+<line x1="82" y1="402.00" x2="655" y2="402.00" stroke="#e6e6e6" stroke-width="1"/>
+<text x="74" y="406.00" text-anchor="end" font-family="sans-serif" font-size="11" fill="#333">0.00</text>
+<line x1="82" y1="330.80" x2="655" y2="330.80" stroke="#e6e6e6" stroke-width="1"/>
+<text x="74" y="334.80" text-anchor="end" font-family="sans-serif" font-size="11" fill="#333">0.40</text>
+<line x1="82" y1="259.60" x2="655" y2="259.60" stroke="#e6e6e6" stroke-width="1"/>
+<text x="74" y="263.60" text-anchor="end" font-family="sans-serif" font-size="11" fill="#333">0.80</text>
+<line x1="82" y1="188.40" x2="655" y2="188.40" stroke="#e6e6e6" stroke-width="1"/>
+<text x="74" y="192.40" text-anchor="end" font-family="sans-serif" font-size="11" fill="#333">1.20</text>
+<line x1="82" y1="117.20" x2="655" y2="117.20" stroke="#e6e6e6" stroke-width="1"/>
+<text x="74" y="121.20" text-anchor="end" font-family="sans-serif" font-size="11" fill="#333">1.60</text>
+<line x1="82" y1="46.00" x2="655" y2="46.00" stroke="#e6e6e6" stroke-width="1"/>
+<text x="74" y="50.00" text-anchor="end" font-family="sans-serif" font-size="11" fill="#333">2.00</text>
+<line x1="82.00" y1="46" x2="82.00" y2="402" stroke="#f0f0f0" stroke-width="1"/>
+<text x="82.00" y="422" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#333">40.0</text>
+<line x1="196.60" y1="46" x2="196.60" y2="402" stroke="#f0f0f0" stroke-width="1"/>
+<text x="196.60" y="422" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#333">432</text>
+<line x1="311.20" y1="46" x2="311.20" y2="402" stroke="#f0f0f0" stroke-width="1"/>
+<text x="311.20" y="422" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#333">824</text>
+<line x1="425.80" y1="46" x2="425.80" y2="402" stroke="#f0f0f0" stroke-width="1"/>
+<text x="425.80" y="422" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#333">1216</text>
+<line x1="540.40" y1="46" x2="540.40" y2="402" stroke="#f0f0f0" stroke-width="1"/>
+<text x="540.40" y="422" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#333">1608</text>
+<line x1="655.00" y1="46" x2="655.00" y2="402" stroke="#f0f0f0" stroke-width="1"/>
+<text x="655.00" y="422" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#333">2000</text>
+<line x1="82" y1="46" x2="82" y2="402" stroke="#333" stroke-width="1.2"/>
+<line x1="82" y1="402" x2="655" y2="402" stroke="#333" stroke-width="1.2"/>
+<text x="368.50" y="432" text-anchor="middle" font-family="sans-serif" font-size="13" fill="#111">Nominal offered load (commands/s)</text>
+<text x="18" y="224.00" text-anchor="middle" font-family="sans-serif" font-size="13" fill="#111" transform="rotate(-90 18 224.00)">Rejection rate (fraction)</text>
+<line x1="82" y1="224.00" x2="655" y2="224.00" stroke="#cc0000" stroke-width="1.3" stroke-dasharray="6 4"/>
+<text x="88" y="219.00" font-family="sans-serif" font-size="11" fill="#cc0000">total rejection limit = 1</text>
+<polyline points="82.00,360.60 99.54,336.33 128.78,327.47 187.24,324.82 362.65,325.95 655.00,326.51" fill="none" stroke="#1f77b4" stroke-width="2"/>
+<circle cx="82.00" cy="360.60" r="3" fill="#1f77b4"><title>total_rejection: 0.23</title></circle>
+<circle cx="99.54" cy="336.33" r="3" fill="#1f77b4"><title>total_rejection: 0.37</title></circle>
+<circle cx="128.78" cy="327.47" r="3" fill="#1f77b4"><title>total_rejection: 0.42</title></circle>
+<circle cx="187.24" cy="324.82" r="3" fill="#1f77b4"><title>total_rejection: 0.43</title></circle>
+<circle cx="362.65" cy="325.95" r="3" fill="#1f77b4"><title>total_rejection: 0.43</title></circle>
+<circle cx="655.00" cy="326.51" r="3" fill="#1f77b4"><title>total_rejection: 0.42</title></circle>
+<line x1="675" y1="54" x2="695" y2="54" stroke="#1f77b4" stroke-width="2.5"/>
+<text x="702" y="58" font-family="sans-serif" font-size="11" fill="#222">total_rejection</text>
+<polyline points="82.00,402.00 99.54,402.00 128.78,402.00 187.24,402.00 362.65,402.00 655.00,402.00" fill="none" stroke="#d62728" stroke-width="2"/>
+<circle cx="82.00" cy="402.00" r="3" fill="#d62728"><title>unexpected_rejection: 0.00</title></circle>
+<circle cx="99.54" cy="402.00" r="3" fill="#d62728"><title>unexpected_rejection: 0.00</title></circle>
+<circle cx="128.78" cy="402.00" r="3" fill="#d62728"><title>unexpected_rejection: 0.00</title></circle>
+<circle cx="187.24" cy="402.00" r="3" fill="#d62728"><title>unexpected_rejection: 0.00</title></circle>
+<circle cx="362.65" cy="402.00" r="3" fill="#d62728"><title>unexpected_rejection: 0.00</title></circle>
+<circle cx="655.00" cy="402.00" r="3" fill="#d62728"><title>unexpected_rejection: 0.00</title></circle>
+<line x1="675" y1="74" x2="695" y2="74" stroke="#d62728" stroke-width="2.5"/>
+<text x="702" y="78" font-family="sans-serif" font-size="11" fill="#222">unexpected_rejection</text>
+</svg>
