@@ -23,7 +23,7 @@ use tokio::sync::{mpsc, oneshot};
 
 mod lobby;
 mod store;
-pub use lobby::application;
+pub use lobby::{Shutdown, application, durable_application};
 use store::Store;
 
 pub const PROTOCOL_VERSION: u8 = 1;
@@ -286,6 +286,9 @@ enum SessionCommand {
     Audit {
         reply: oneshot::Sender<SessionAudit>,
     },
+    Checkpoint {
+        reply: oneshot::Sender<Result<(), String>>,
+    },
 }
 
 struct Client {
@@ -329,6 +332,8 @@ struct SessionState {
     pending_proposals: BTreeMap<u64, Proposal>,
     next_proposal_id: u64,
     slow_evictions: u64,
+    /// Version of the latest durable checkpoint (0 for a new room).
+    checkpoint_version: u64,
 }
 
 impl SessionState {
@@ -372,6 +377,7 @@ impl SessionState {
             pending_proposals: BTreeMap::new(),
             next_proposal_id: 1,
             slow_evictions: 0,
+            checkpoint_version: 0,
         })
     }
 
@@ -985,14 +991,35 @@ fn start(state: SessionState, store: Option<Store>) -> Result<SessionHandle, Str
                 SessionCommand::Audit { reply } => {
                     let _ = reply.send(state.audit());
                 }
+                SessionCommand::Checkpoint { reply } => {
+                    let result = match &store {
+                        Some(store) if state.version > state.checkpoint_version => {
+                            let result = store.checkpoint(&state).await;
+                            if result.is_ok() {
+                                state.checkpoint_version = state.version;
+                                state.metrics.add("checkpoints_total", 1);
+                            }
+                            result
+                        }
+                        _ => Ok(()),
+                    };
+                    let _ = reply.send(result);
+                }
             }
             if !state.pending.is_empty() {
                 let mut version = state.version - state.pending.len() as u64;
                 if let Some(store) = &store {
                     let now = std::time::Instant::now();
-                    if let Err(err) = store.commit(&state, version).await {
-                        eprintln!("room stopped before broadcast: {err}");
-                        break;
+                    match store.commit(&state, version).await {
+                        Ok(Some(checkpoint)) => {
+                            state.checkpoint_version = checkpoint;
+                            state.metrics.add("checkpoints_total", 1);
+                        }
+                        Ok(None) => {}
+                        Err(err) => {
+                            eprintln!("room stopped before broadcast: {err}");
+                            break;
+                        }
                     }
                     state.metrics.add(
                         "commit_microseconds_total",
@@ -1125,6 +1152,18 @@ impl SessionHandle {
         reply_rx
             .await
             .map_err(|_| "session actor stopped".to_string())
+    }
+
+    /// Write a durable checkpoint at the current version (no-op in memory).
+    pub async fn checkpoint(&self) -> Result<(), String> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.commands
+            .send(SessionCommand::Checkpoint { reply: reply_tx })
+            .await
+            .map_err(|_| "session actor stopped".to_string())?;
+        reply_rx
+            .await
+            .map_err(|_| "session actor stopped".to_string())?
     }
 
     pub async fn audit(&self) -> Result<SessionAudit, String> {

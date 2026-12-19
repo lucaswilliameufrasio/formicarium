@@ -89,6 +89,7 @@ struct Lobby {
     rate: u32,
     frame: usize,
     next: Arc<AtomicU64>,
+    checkpoint_every: u64,
 }
 pub(super) struct SocketState {
     pub session: SessionHandle,
@@ -149,6 +150,7 @@ async fn create(State(l): State<Lobby>, Json(Name { room }): Json<Name>) -> Api 
     let store = l.db.map(|db| Store {
         db,
         room: room.clone(),
+        checkpoint_every: l.checkpoint_every,
     });
     if let Some(s) = &store {
         s.create(&state, &serde_json::to_string(&access).unwrap())
@@ -369,6 +371,8 @@ impl Lobby {
             "ticks_total",
             "tick_microseconds_total",
             "restarts_total",
+            "checkpoints_total",
+            "checkpoints_rejected_total",
         ] {
             metrics.add(key, 0);
         }
@@ -383,6 +387,7 @@ impl Lobby {
             rate: 100,
             frame: 16384,
             next: Arc::new(AtomicU64::new(1)),
+            checkpoint_every: store::DEFAULT_CHECKPOINT_EVERY,
         }
     }
     fn router(self) -> Router {
@@ -413,17 +418,52 @@ pub(super) fn local(session: SessionHandle, config: SessionConfig) -> Router {
     );
     l.router()
 }
+/// Handle used on graceful shutdown to checkpoint every durable room.
+pub struct Shutdown(Lobby);
+
+impl Shutdown {
+    /// Checkpoint every PostgreSQL-backed room. Returns the rooms that failed.
+    pub async fn checkpoint_all(&self) -> Vec<String> {
+        let sessions: Vec<_> = self
+            .0
+            .rooms
+            .read()
+            .await
+            .iter()
+            .filter(|(_, room)| room.store.is_some())
+            .map(|(name, room)| (name.clone(), room.session.clone()))
+            .collect();
+        let mut failed = Vec::new();
+        for (name, session) in sessions {
+            let result = tokio::time::timeout(Duration::from_secs(5), session.checkpoint()).await;
+            if !matches!(result, Ok(Ok(()))) {
+                failed.push(name);
+            }
+        }
+        failed
+    }
+}
+
 pub async fn application(
     config: SessionConfig,
     demo: bool,
     url: Option<&str>,
 ) -> Result<Router, String> {
+    Ok(durable_application(config, demo, url).await?.0)
+}
+
+pub async fn durable_application(
+    config: SessionConfig,
+    demo: bool,
+    url: Option<&str>,
+) -> Result<(Router, Shutdown), String> {
     config.validate()?;
     let mut l = Lobby::new(config.clone(), demo);
     for key in [
         "FORMICARIUM_FRAME_BYTES",
         "FORMICARIUM_RATE",
         "FORMICARIUM_CONNECTIONS",
+        "FORMICARIUM_CHECKPOINT_EVERY",
     ] {
         if let Ok(value) = std::env::var(key) {
             let n = value
@@ -434,6 +474,7 @@ pub async fn application(
             match key {
                 "FORMICARIUM_RATE" => l.rate = n as u32,
                 "FORMICARIUM_CONNECTIONS" => l.slots = Arc::new(Semaphore::new(n)),
+                "FORMICARIUM_CHECKPOINT_EVERY" => l.checkpoint_every = n as u64,
                 _ => l.frame = n,
             }
         }
@@ -452,10 +493,20 @@ pub async fn application(
             let store = Store {
                 db: db.clone(),
                 room: room.clone(),
+                checkpoint_every: l.checkpoint_every,
             };
-            let (mut state, access) = store.restore(config.clone()).await?;
+            let room_state = store.restore(config.clone()).await?;
+            let mut state = room_state.state;
             state.metrics = l.metrics.clone();
-            let access = serde_json::from_str(&access).map_err(|_| "invalid access state")?;
+            l.metrics
+                .add("checkpoints_rejected_total", room_state.rejected);
+            if room_state.needs_checkpoint {
+                store.checkpoint(&state).await?;
+                state.checkpoint_version = state.version;
+                l.metrics.add("checkpoints_total", 1);
+            }
+            let access =
+                serde_json::from_str(&room_state.access).map_err(|_| "invalid access state")?;
             restored.push((room, store, state, access));
         }
         for (room, store, state, access) in restored {
@@ -481,5 +532,5 @@ pub async fn application(
         .await
         .map_err(|_| "default room creation failed")?;
     }
-    Ok(l.router())
+    Ok((l.clone().router(), Shutdown(l)))
 }

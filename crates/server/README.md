@@ -84,24 +84,53 @@ env FORMICARIUM_DATABASE_URL=postgres://postgres:local-demo@127.0.0.1:55481/atla
 
 Create the database once. Repeat only the final command to resume. The
 connection uses PostgreSQL's plaintext local transport. On startup the server
-acquires a database advisory lock, applies `migrations/001_rooms.sql` idempotently,
-and replays every room before starting its timers. Run one server per database.
+acquires a database advisory lock, applies `migrations/001_rooms.sql`, then every
+later migration not yet listed in `atlas_migrations`, and restores every room
+before starting its timers. Each migration and its bookkeeping row run in one
+transaction, so an interrupted startup leaves the schema before or after it.
+Run one server per database.
 After a crash PostgreSQL may keep the dead process's backend, and its lock, for a
 moment. The server therefore retries the lock every 200 ms for up to
 `FORMICARIUM_LOCK_WAIT_MS` (default 15000) before failing with
 `another Atlas server owns this database`. A live owner still blocks startup.
-Each accepted command, tick or bot batch updates the version and audit and
-appends its events in a single SQL statement guarded by the previous version.
-The ordered owner vector has one slot per region. Recovery regenerates the world
-from the original config, replays the journal, and compares ownership, world
-checksum, balances, proposal IDs, tick and all realm economies with the audit.
-Configuration changes (including intervals), gaps and mismatches stop startup.
+
+**Commits and checkpoints.** Each accepted command, tick or bot batch advances
+the room version and appends its events in one SQL statement guarded by the
+previous version, before anything is broadcast. Every
+`FORMICARIUM_CHECKPOINT_EVERY` versions (1–1048576, default 256) the same statement also
+writes a checkpoint: a full snapshot (the world and settlement economy in their
+checksummed canonical formats, levels, balances, open proposals and next
+proposal ID) plus its audit (ownership, world checksum, balances, proposals,
+next ID, tick and realm economies). Only the newest two checkpoints are kept.
+The database refuses a checkpoint audit with a negative balance. SIGTERM or
+Ctrl-C writes a checkpoint for every room before the process exits; the exit
+code is 1 if any room failed. Commit cost therefore no longer depends on open
+proposals: committing a proposal took 2.0–3.0 ms with 0–99 or 900–999 open
+proposals, where the previous full-audit commit grew from 3.4–5.4 ms to
+6.5–8.0 ms (`commit_time_does_not_grow_with_open_proposals`, two runs each).
+
+**Restore.** Recovery takes the newest checkpoint, rebuilds the room from its
+snapshot, checks that the snapshot fits the room's configuration and matches its
+stored audit, then replays only the later events. Replay reuses command
+validation, so every event must produce exactly the recorded result. A
+checkpoint that fails these checks is logged, counted in
+`atlas_checkpoints_rejected_total` and skipped: recovery falls back to the older
+checkpoint, then to the deterministic genesis state with the full journal, and
+writes a fresh checkpoint before the room starts. A configuration change, a
+journal gap or an event that replays differently stops startup.
+
+**Upgrading from `001_rooms.sql`.** Migration 002 turns each room's stored audit
+into an audit-only checkpoint and drops the per-commit audit column. On the next
+start the server replays such a room from genesis, requires the audit to match
+exactly (a mismatch stops startup, as before), and then writes a full checkpoint.
+
 Slow-reader counters are process-local. A failed commit stops the affected actor
 before broadcast; restart the process after restoring database availability.
 An interrupted connection may lose the confirmation of a committed command:
-reconnect and inspect the snapshot before retrying. There is no automatic
-failover, journal compaction or offline tick catch-up. Kyber remains a lab
-dependency; room commits use PostgreSQL directly.
+reconnect and inspect the snapshot before retrying. Between checkpoints, the
+events after the latest checkpoint are verified only by replay, not by a stored
+audit. There is no automatic failover, journal compaction or offline tick
+catch-up. Kyber remains a lab dependency; room commits use PostgreSQL directly.
 
 ## Economy
 
@@ -240,7 +269,7 @@ uv run crates/server/tests/journeys.py
 # Optional: use a disposable database created once for the tests.
 docker compose exec -T db createdb -U postgres atlas_tests
 env FORMICARIUM_TEST_DATABASE_URL=postgres://postgres:local-demo@127.0.0.1:55481/atlas_tests \
-  mise x -- cargo test -p server --lib --locked -- --ignored
+  mise x -- cargo test -p server --lib --locked -- --ignored --nocapture
 env FORMICARIUM_TEST_DATABASE_URL=postgres://postgres:local-demo@127.0.0.1:55481/atlas_tests \
   uv run crates/server/tests/journeys.py
 ```
@@ -254,6 +283,15 @@ env FORMICARIUM_TEST_DATABASE_URL=postgres://postgres:local-demo@127.0.0.1:55481
 - reconnect after a missed claim matching a fresh observer;
 - an actor-level slow-reader test proving a bounded two-message queue evicts one
   client while a fast client receives every update, then reconnect converges.
+
+The opt-in PostgreSQL tests in `src/store.rs` cover compare-and-swap commits,
+restoring after a crash between checkpoints, a corrupted snapshot, a snapshot that
+no longer matches its audit, missing checkpoints, pruning to two checkpoints, the
+negative-balance constraint, a journal gap, a configuration mismatch, migrating a
+`001_rooms.sql` database (including a tampered audit that must stop startup) and
+the flat commit latency with up to 1,000 open proposals. They share one database
+lock and run one at a time. `journeys.py` with PostgreSQL also checks that SIGTERM
+exits with code 0 after checkpointing the room at its current version.
 
 `tests/bots.rs` additionally covers atomic proposal validation/transfers/rejections,
 bots acting with zero human clients, and deterministic replay of a mixed human + bot

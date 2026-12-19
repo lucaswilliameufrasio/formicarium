@@ -1,11 +1,12 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["websockets==17.4"]
+# dependencies = ["websockets==17.4", "psycopg[binary]==3.3.10"]
 # ///
 """Black-box room and access checks. Use a disposable database only."""
 import json
 import os
 import secrets
+import signal
 import subprocess
 import urllib.error
 import urllib.request
@@ -16,7 +17,7 @@ from websockets.sync.client import connect
 
 
 @contextmanager
-def server():
+def server(graceful=False):
     env = dict(os.environ, FORMICARIUM_RATE="12", FORMICARIUM_FRAME_BYTES="1024",
                FORMICARIUM_METRICS_TOKEN="test-only")
     env.pop("FORMICARIUM_DATABASE_URL", None)
@@ -28,8 +29,12 @@ def server():
             address = proc.stdout.readline().strip().split()[-1]
             yield address
         finally:
-            proc.kill()
-            proc.wait(timeout=5)
+            if graceful:
+                proc.send_signal(signal.SIGTERM)
+                assert proc.wait(timeout=10) == 0, "graceful shutdown failed"
+            else:
+                proc.kill()
+                proc.wait(timeout=5)
 
 
 def api(path, status=200, **body):
@@ -129,10 +134,20 @@ with server() as addr:
             print("PASS memory: room isolation, grants, privacy, trade, limits, metrics, revocation")
 
 if "FORMICARIUM_TEST_DATABASE_URL" in os.environ:
-    with server() as addr, ws(t1, room) as a:
+    import psycopg
+
+    with server(graceful=True) as addr, ws(t1, room) as a:
         assert read(a) == before
         assert cmd(a, "propose_transfer", to=2, amount=20)["event"]["proposal_id"] == 4
+    with psycopg.connect(os.environ["FORMICARIUM_TEST_DATABASE_URL"]) as db:
+        head, checkpoint = db.execute(
+            "SELECT r.version, max(c.version) FROM atlas_rooms r JOIN atlas_checkpoints c"
+            " USING (session_id) WHERE session_id=%s GROUP BY r.version", (room,)).fetchone()
+        assert head == checkpoint, (head, checkpoint)
+    with server() as addr, ws(t1, room) as a:
+        state = read(a)
+        assert state["version"] == head and state["proposals"][-1]["id"] == 4
         api("revoke", **host)
         closed(a)
         ws(t1, room, 401)
-        print("PASS PostgreSQL: SIGKILL, identical snapshot, proposal sequence, revocation")
+        print("PASS PostgreSQL: SIGKILL, identical snapshot, SIGTERM checkpoint, proposal sequence, revocation")

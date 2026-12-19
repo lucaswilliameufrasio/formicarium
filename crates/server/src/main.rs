@@ -1,6 +1,6 @@
 use std::process;
 
-use server::{PlayerConfig, SessionConfig, application};
+use server::{PlayerConfig, SessionConfig, durable_application};
 use tokio::net::TcpListener;
 
 fn next_value(args: &mut impl Iterator<Item = String>, flag: &str) -> Result<String, String> {
@@ -104,15 +104,36 @@ async fn main() {
         process::exit(2);
     }
     let url = std::env::var("FORMICARIUM_DATABASE_URL").ok();
-    let app = application(config, demo, url.as_deref())
+    let (app, shutdown) = durable_application(config, demo, url.as_deref())
         .await
         .unwrap_or_else(|e| {
             eprintln!("{e}");
             process::exit(1)
         });
     println!("listening on {local}");
-    if let Err(error) = axum::serve(server::low_latency(listener), app).await {
-        eprintln!("formicarium-server: {error}");
-        process::exit(1);
+    tokio::select! {
+        result = axum::serve(server::low_latency(listener), app) => {
+            if let Err(error) = result {
+                eprintln!("formicarium-server: {error}");
+                process::exit(1);
+            }
+        }
+        () = terminate() => {
+            // Checkpoint durable rooms so the next start replays few events.
+            let failed = shutdown.checkpoint_all().await;
+            if !failed.is_empty() {
+                eprintln!("formicarium-server: checkpoint failed for {} room(s)", failed.len());
+                process::exit(1);
+            }
+        }
+    }
+}
+
+async fn terminate() {
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        .expect("SIGTERM handler");
+    tokio::select! {
+        _ = term.recv() => {}
+        _ = tokio::signal::ctrl_c() => {}
     }
 }

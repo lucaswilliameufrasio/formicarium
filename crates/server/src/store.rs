@@ -5,6 +5,43 @@ use tokio_postgres::{Client as Pg, NoTls};
 mod tests {
     use super::*;
 
+    /// PostgreSQL tests share one advisory lock per database; run them one at a time.
+    static PG: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    fn url() -> String {
+        std::env::var("FORMICARIUM_TEST_DATABASE_URL").unwrap()
+    }
+
+    async fn store(url: &str, room: &str, checkpoint_every: u64) -> Store {
+        let (db, _) = connect(url).await.unwrap();
+        Store {
+            db,
+            room: format!("{room}{}", std::process::id()),
+            checkpoint_every,
+        }
+    }
+
+    /// Commit one event the way the room actor does.
+    async fn commit(store: &Store, state: &mut SessionState, event: Event) {
+        state.commit_event(event, &[1, 2]);
+        if let Some(version) = store.commit(state, state.version - 1).await.unwrap() {
+            state.checkpoint_version = version;
+        }
+        state.pending.clear();
+    }
+
+    /// A claim, ticks, an upgrade and proposals, so every audited field moves.
+    fn event(state: &mut SessionState, i: u64) -> Event {
+        match i {
+            0 => state.apply_claim(1, 0).unwrap(),
+            _ if i.is_multiple_of(3) => state.step().unwrap(),
+            _ => state
+                .create_proposal(1 + (i % 2) as u32, 2 - (i % 2) as u32, 7)
+                .unwrap(),
+        }
+        .clone()
+    }
+
     #[test]
     fn economy_replays_and_rejects_overdraft() {
         let mut a = SessionState::new(Default::default()).unwrap();
@@ -23,15 +60,31 @@ mod tests {
         assert!(replay(&mut b, vec![Event::Tick { tick: 45 }]).is_err());
     }
 
+    #[test]
+    fn snapshot_round_trips_and_rejects_foreign_rooms() {
+        let mut state = SessionState::new(Default::default()).unwrap();
+        for i in 0..8 {
+            let e = event(&mut state, i);
+            state.commit_event(e, &[1]);
+        }
+        let text = snapshot(&state);
+        let restored = from_snapshot(Default::default(), &text).unwrap();
+        assert_eq!(audit(&restored), audit(&state));
+        let other = SessionConfig {
+            seed: 1,
+            ..Default::default()
+        };
+        assert!(from_snapshot(other, &text).is_err());
+        let negative = text.replacen("\"stockpiles\":{\"1\":", "\"stockpiles\":{\"1\":-", 1);
+        assert!(from_snapshot(Default::default(), &negative).is_err());
+        assert!(from_snapshot(Default::default(), "{\"format\":2}").is_err());
+    }
+
     #[tokio::test]
     #[ignore = "requires isolated FORMICARIUM_TEST_DATABASE_URL"]
     async fn atomic_compare_and_swap() {
-        let url = std::env::var("FORMICARIUM_TEST_DATABASE_URL").unwrap();
-        let (db, _) = connect(&url).await.unwrap();
-        let store = Store {
-            db,
-            room: format!("cas{}", std::process::id()),
-        };
+        let _guard = PG.lock().await;
+        let store = store(&url(), "cas", 256).await;
         let mut state = SessionState::new(Default::default()).unwrap();
         store
             .create(&state, r#"{"host":"","invitations":{},"sessions":{}}"#)
@@ -48,7 +101,12 @@ mod tests {
         state.commit_event(upgrade, &[2]);
         store.commit(&state, 1).await.unwrap();
         assert_eq!(
-            store.restore(Default::default()).await.unwrap().0.audit(),
+            store
+                .restore(Default::default())
+                .await
+                .unwrap()
+                .state
+                .audit(),
             state.audit()
         );
         assert!(
@@ -61,12 +119,236 @@ mod tests {
                 .is_err()
         );
     }
+
+    #[tokio::test]
+    #[ignore = "requires isolated FORMICARIUM_TEST_DATABASE_URL"]
+    async fn checkpoints_survive_crash_corruption_and_loss() {
+        let _guard = PG.lock().await;
+        let store = store(&url(), "ckpt", 4).await;
+        let mut live = SessionState::new(Default::default()).unwrap();
+        store
+            .create(&live, r#"{"host":"","invitations":{},"sessions":{}}"#)
+            .await
+            .unwrap();
+        for i in 0..10 {
+            let e = event(&mut live, i);
+            commit(&store, &mut live, e).await;
+        }
+        assert_eq!(live.checkpoint_version, 8);
+        let restore = || async { store.restore(Default::default()).await };
+
+        // Crash between checkpoints: restore from version 8 plus two events.
+        let r = restore().await.unwrap();
+        assert_eq!(audit(&r.state), audit(&live));
+        assert_eq!((r.state.checkpoint_version, r.rejected), (8, 0));
+        assert!(!r.needs_checkpoint);
+        let kept: Vec<i64> = store
+            .db
+            .query(
+                "SELECT version FROM atlas_checkpoints WHERE session_id=$1 ORDER BY version",
+                &[&store.room],
+            )
+            .await
+            .unwrap()
+            .iter()
+            .map(|row| row.get(0))
+            .collect();
+        assert_eq!(kept, [4, 8], "older checkpoints are pruned");
+
+        // Corrupted snapshot: fall back to version 4.
+        let corrupt = |sql: &'static str| {
+            let store = store.clone();
+            async move { store.db.execute(sql, &[&store.room]).await.unwrap() }
+        };
+        corrupt(
+            "UPDATE atlas_checkpoints SET state='{\"format\":1}' WHERE session_id=$1 AND version=8",
+        )
+        .await;
+        let r = restore().await.unwrap();
+        assert_eq!(audit(&r.state), audit(&live));
+        assert_eq!((r.state.checkpoint_version, r.rejected), (4, 1));
+        assert!(r.needs_checkpoint);
+
+        // Snapshot that no longer matches its audit: fall back to genesis.
+        corrupt("UPDATE atlas_checkpoints SET audit=replace(audit,'\"tick\":','\"tick\":9') WHERE session_id=$1 AND version=4").await;
+        let r = restore().await.unwrap();
+        assert_eq!(audit(&r.state), audit(&live));
+        assert_eq!((r.state.checkpoint_version, r.rejected), (0, 2));
+
+        // A fresh checkpoint at the head replaces the corrupted one.
+        store.checkpoint(&r.state).await.unwrap();
+        let r = restore().await.unwrap();
+        assert_eq!((r.state.checkpoint_version, r.rejected), (10, 0));
+        assert!(!r.needs_checkpoint);
+
+        // Missing checkpoints: replay from genesis.
+        corrupt("DELETE FROM atlas_checkpoints WHERE session_id=$1").await;
+        let r = restore().await.unwrap();
+        assert_eq!(audit(&r.state), audit(&live));
+        assert!(r.needs_checkpoint);
+
+        // Negative stockpiles cannot be checkpointed.
+        assert!(
+            store
+                .db
+                .execute(
+                    "INSERT INTO atlas_checkpoints VALUES($1,99,NULL,'{\"stockpiles\":{\"1\":-1}}')",
+                    &[&store.room],
+                )
+                .await
+                .is_err()
+        );
+
+        // A journal gap after the base checkpoint stops startup.
+        corrupt("DELETE FROM atlas_events WHERE session_id=$1 AND version=6").await;
+        assert!(restore().await.is_err());
+        assert!(
+            store
+                .restore(SessionConfig {
+                    seed: 1,
+                    ..Default::default()
+                })
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "requires isolated FORMICARIUM_TEST_DATABASE_URL"]
+    async fn migrates_001_rooms_to_checkpoints() {
+        let _guard = PG.lock().await;
+        let schema = format!("mig{}", std::process::id());
+        let (admin, connection) = tokio_postgres::connect(&url(), NoTls).await.unwrap();
+        tokio::spawn(connection);
+        admin
+            .batch_execute(&format!(
+                "DROP SCHEMA IF EXISTS {schema} CASCADE; CREATE SCHEMA {schema};
+                 SET search_path TO {schema};
+                 {}",
+                include_str!("../migrations/001_rooms.sql")
+            ))
+            .await
+            .unwrap();
+        // Rooms written the way the 001 server did: events plus head audit.
+        let config = serde_json::to_string(&SessionConfig::default()).unwrap();
+        let legacy = |room: &str| {
+            let mut state = SessionState::new(Default::default()).unwrap();
+            let mut events = String::new();
+            for i in 0..6 {
+                let e = event(&mut state, i);
+                state.version += 1;
+                let batch = serde_json::to_string(&[e]).unwrap();
+                events.push_str(&format!(
+                    "INSERT INTO atlas_events VALUES('{room}',{},'{batch}');",
+                    state.version
+                ));
+            }
+            (events, audit(&state), state)
+        };
+        let (events, head, good) = legacy("good");
+        admin
+            .batch_execute(&format!(
+                "INSERT INTO atlas_rooms VALUES('good','{config}',6,'{head}','{{}}');{events}"
+            ))
+            .await
+            .unwrap();
+        let sep = if url().contains('?') { '&' } else { '?' };
+        let scoped = format!("{}{sep}options=-c%20search_path%3D{schema}", url());
+        let store = Store {
+            db: connect(&scoped).await.unwrap().0,
+            room: "good".into(),
+            checkpoint_every: 256,
+        };
+        let r = store.restore(Default::default()).await.unwrap();
+        assert_eq!(audit(&r.state), audit(&good));
+        assert!(r.needs_checkpoint, "legacy rooms get a full checkpoint");
+        store.checkpoint(&r.state).await.unwrap();
+        let r = store.restore(Default::default()).await.unwrap();
+        assert_eq!((r.state.checkpoint_version, r.needs_checkpoint), (6, false));
+        let applied: Vec<i32> = store
+            .db
+            .query("SELECT version FROM atlas_migrations ORDER BY version", &[])
+            .await
+            .unwrap()
+            .iter()
+            .map(|row| row.get(0))
+            .collect();
+        assert_eq!(applied, [1, 2]);
+
+        // A migrated audit that replay does not reproduce stops startup.
+        let (events, head, _) = legacy("bad");
+        let head = head.replacen("\"tick\":", "\"tick\":9", 1);
+        store
+            .db
+            .batch_execute(&format!(
+                "INSERT INTO atlas_rooms VALUES('bad','{config}',6,'{{}}');{events}
+                 INSERT INTO atlas_checkpoints VALUES('bad',6,NULL,'{head}');"
+            ))
+            .await
+            .unwrap();
+        let bad = Store {
+            room: "bad".into(),
+            ..store.clone()
+        };
+        assert!(bad.restore(Default::default()).await.is_err());
+        drop((store, bad));
+        admin
+            .batch_execute(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
+    }
+
+    /// Prints the commit latency the server records; run with --nocapture.
+    #[tokio::test]
+    #[ignore = "requires isolated FORMICARIUM_TEST_DATABASE_URL"]
+    async fn commit_time_does_not_grow_with_open_proposals() {
+        let _guard = PG.lock().await;
+        let store = store(&url(), "flat", u64::MAX).await;
+        let mut state = SessionState::new(Default::default()).unwrap();
+        store
+            .create(&state, r#"{"host":"","invitations":{},"sessions":{}}"#)
+            .await
+            .unwrap();
+        let mut samples = Vec::new();
+        for _ in 0..1000 {
+            let e = state.create_proposal(1, 2, 1).unwrap();
+            let start = std::time::Instant::now();
+            commit(&store, &mut state, e).await;
+            samples.push(start.elapsed().as_secs_f64() * 1000.0);
+        }
+        let mean = |s: &[f64]| s.iter().sum::<f64>() / s.len() as f64;
+        let (first, last) = (mean(&samples[..100]), mean(&samples[900..]));
+        println!("commit ms: proposals 0-99 {first:.3}, proposals 900-999 {last:.3}");
+        assert!(
+            last < first * 3.0 + 2.0,
+            "commit time grew with open proposals"
+        );
+    }
 }
+
+/// Versioned migrations applied after `001_rooms.sql`. Each runs with its
+/// bookkeeping row in one implicit transaction, so an interrupted startup
+/// leaves the schema either before or after the migration.
+const MIGRATIONS: [(i32, &str); 1] = [(2, include_str!("../migrations/002_checkpoints.sql"))];
+
+/// Default number of versions between full checkpoints.
+pub(super) const DEFAULT_CHECKPOINT_EVERY: u64 = 256;
 
 #[derive(Clone)]
 pub(super) struct Store {
     pub db: Arc<Pg>,
     pub room: String,
+    pub checkpoint_every: u64,
+}
+
+/// Result of restoring one room.
+pub(super) struct Restored {
+    pub state: SessionState,
+    pub access: String,
+    /// Checkpoints that failed validation and were skipped.
+    pub rejected: u64,
+    /// The room should be checkpointed before its actor starts.
+    pub needs_checkpoint: bool,
 }
 
 fn error(e: tokio_postgres::Error) -> String {
@@ -105,6 +387,29 @@ pub(super) async fn connect(url: &str) -> Result<(Arc<Pg>, u64), String> {
     db.batch_execute(include_str!("../migrations/001_rooms.sql"))
         .await
         .map_err(error)?;
+    db.batch_execute(
+        "CREATE TABLE IF NOT EXISTS atlas_migrations (version integer PRIMARY KEY);
+         INSERT INTO atlas_migrations VALUES (1) ON CONFLICT DO NOTHING",
+    )
+    .await
+    .map_err(error)?;
+    for (version, sql) in MIGRATIONS {
+        let applied = db
+            .query_opt(
+                "SELECT 1 FROM atlas_migrations WHERE version=$1",
+                &[&version],
+            )
+            .await
+            .map_err(error)?
+            .is_some();
+        if !applied {
+            db.batch_execute(&format!(
+                "{sql}\nINSERT INTO atlas_migrations VALUES ({version});"
+            ))
+            .await
+            .map_err(error)?;
+        }
+    }
     let runs:i64=db.query_one("INSERT INTO atlas_runs VALUES(true,1) ON CONFLICT(id) DO UPDATE SET starts=atlas_runs.starts+1 RETURNING starts",&[]).await.map_err(error)?.get(0);
     Ok((Arc::new(db), (runs - 1) as u64))
 }
@@ -113,6 +418,110 @@ fn audit(state: &SessionState) -> String {
     let mut a = state.audit();
     a.slow_evictions = 0;
     serde_json::to_string(&a).unwrap()
+}
+
+/// Everything needed to rebuild a room without its earlier journal. The world
+/// and economy reuse their own checksummed canonical formats.
+#[derive(Serialize, Deserialize)]
+struct Snapshot {
+    format: u8,
+    version: u64,
+    world: String,
+    economy: String,
+    levels: Vec<u64>,
+    stockpiles: BTreeMap<u32, i64>,
+    proposals: Vec<ProposalView>,
+    next_proposal_id: u64,
+}
+
+fn snapshot(state: &SessionState) -> String {
+    serde_json::to_string(&Snapshot {
+        format: 1,
+        version: state.version,
+        world: state.world.to_text(),
+        economy: state.economy.to_canonical(),
+        levels: state.levels.clone(),
+        stockpiles: state.stockpiles.iter().map(|(k, v)| (*k, *v)).collect(),
+        proposals: state.proposals_view(),
+        next_proposal_id: state.next_proposal_id,
+    })
+    .unwrap()
+}
+
+/// Canonical text without the lines a game is allowed to change.
+fn static_lines<'a>(text: &'a str, mutable: &[&str]) -> Vec<&'a str> {
+    text.lines()
+        .filter(|line| !mutable.iter().any(|prefix| line.starts_with(prefix)))
+        .collect()
+}
+
+/// Rebuild a room from a snapshot, rejecting anything that the room's
+/// configuration could not have produced. The caller still compares the
+/// resulting audit with the checkpoint's stored audit.
+fn from_snapshot(config: SessionConfig, text: &str) -> Result<SessionState, String> {
+    let snap: Snapshot = serde_json::from_str(text).map_err(|_| "invalid checkpoint")?;
+    if snap.format != 1 {
+        return Err("unsupported checkpoint format".into());
+    }
+    let mut state = SessionState::new(config)?;
+    let world = World::from_text(&snap.world).map_err(|_| "invalid checkpoint world")?;
+    let fresh = state.world.to_text();
+    let restored = world.to_text();
+    if static_lines(&restored, &["owners", "checksum"])
+        != static_lines(&fresh, &["owners", "checksum"])
+        || world
+            .owners()
+            .iter()
+            .flatten()
+            .any(|owner| !state.realms.contains_key(owner))
+    {
+        return Err("checkpoint world does not match the room".into());
+    }
+    let economy = settlement::State::from_canonical(&snap.economy)
+        .map_err(|_| "invalid checkpoint economy")?;
+    let fresh = state.economy.to_canonical();
+    let restored = economy.to_canonical();
+    if restored.lines().nth(1) != fresh.lines().nth(1)
+        || economy.settlements.len() != state.realms.len()
+        || !economy.ledger.is_empty()
+    {
+        return Err("checkpoint economy does not match the room".into());
+    }
+    let mut players: Vec<u32> = state.stockpiles.keys().copied().collect();
+    players.sort_unstable();
+    if snap.levels.len() != state.levels.len()
+        || !snap.stockpiles.keys().copied().eq(players)
+        || snap.stockpiles.values().any(|value| *value < 0)
+        || snap.proposals.len() > 1024
+    {
+        return Err("checkpoint balances do not match the room".into());
+    }
+    let mut proposals = BTreeMap::new();
+    for p in snap.proposals {
+        let valid = p.id > 0
+            && p.id < snap.next_proposal_id
+            && p.from != p.to
+            && p.amount > 0
+            && snap.stockpiles.contains_key(&p.from)
+            && snap.stockpiles.contains_key(&p.to);
+        let proposal = Proposal {
+            id: p.id,
+            from: p.from,
+            to: p.to,
+            amount: p.amount,
+        };
+        if !valid || proposals.insert(p.id, proposal).is_some() {
+            return Err("invalid checkpoint proposal".into());
+        }
+    }
+    state.world = world;
+    state.economy = economy;
+    state.levels = snap.levels;
+    state.stockpiles = snap.stockpiles.into_iter().collect();
+    state.pending_proposals = proposals;
+    state.next_proposal_id = snap.next_proposal_id;
+    state.version = snap.version;
+    Ok(state)
 }
 
 // Reuse command validation on recovery. A gap, different deterministic result
@@ -150,8 +559,18 @@ impl Store {
         let config = serde_json::to_string(&state.config).unwrap();
         self.db
             .execute(
-                "INSERT INTO atlas_rooms VALUES($1,$2,0,$3,$4)",
-                &[&self.room, &config, &audit(state), &access],
+                "WITH room AS (
+                    INSERT INTO atlas_rooms (session_id, config, version, access_state)
+                    VALUES ($1, $2, 0, $3) RETURNING session_id)
+                INSERT INTO atlas_checkpoints (session_id, version, state, audit)
+                SELECT session_id, 0, $4, $5 FROM room",
+                &[
+                    &self.room,
+                    &config,
+                    &access,
+                    &snapshot(state),
+                    &audit(state),
+                ],
             )
             .await
             .map_err(error)?;
@@ -172,24 +591,19 @@ impl Store {
         }
         Ok(())
     }
-    pub async fn restore(&self, config: SessionConfig) -> Result<(SessionState, String), String> {
-        let row = self
-            .db
-            .query_one(
-                "SELECT config,version,audit,access_state FROM atlas_rooms WHERE session_id=$1",
-                &[&self.room],
-            )
-            .await
-            .map_err(error)?;
-        if row.get::<_, String>(0) != serde_json::to_string(&config).unwrap() {
-            return Err(format!("configuration mismatch for {}", self.room));
-        }
-        let mut state = SessionState::new(config)?;
+
+    /// Replay journal batches after `state.version` up to `until`.
+    async fn replay_until(&self, state: &mut SessionState, until: u64) -> Result<(), String> {
         let rows = self
             .db
             .query_raw(
-                "SELECT version,batch FROM atlas_events WHERE session_id=$1 ORDER BY version",
-                [&self.room],
+                "SELECT version,batch FROM atlas_events
+                 WHERE session_id=$1 AND version>$2 AND version<=$3 ORDER BY version",
+                [
+                    &self.room as &(dyn tokio_postgres::types::ToSql + Sync),
+                    &(state.version as i64),
+                    &(until as i64),
+                ],
             )
             .await
             .map_err(error)?;
@@ -197,39 +611,185 @@ impl Store {
         while let Some(row) = rows.next().await {
             let row = row.map_err(error)?;
             replay(
-                &mut state,
+                state,
                 serde_json::from_str(row.get(1)).map_err(|_| "invalid journal")?,
             )?;
             if row.get::<_, i64>(0) != state.version as i64 {
                 return Err("journal gap".into());
             }
         }
-        if row.get::<_, i64>(1) != state.version as i64 || row.get::<_, String>(2) != audit(&state)
-        {
-            return Err("room audit mismatch".into());
+        if state.version != until {
+            return Err("journal gap".into());
         }
-        Ok((state, row.get(3)))
+        Ok(())
     }
-    pub async fn commit(&self, state: &SessionState, previous: u64) -> Result<(), String> {
-        let batch =
-            serde_json::to_string(&state.pending.iter().map(|v| &v.0).collect::<Vec<_>>()).unwrap();
-        let n = self
+
+    /// Rebuild a room from its newest valid checkpoint plus later events.
+    /// Invalid snapshots are skipped, falling back to older ones and finally
+    /// to the deterministic genesis state. A journal gap or a migrated audit
+    /// that replay does not reproduce stops startup.
+    pub async fn restore(&self, config: SessionConfig) -> Result<Restored, String> {
+        let row = self
             .db
-            .execute(
-                "WITH changed AS (
-            UPDATE atlas_rooms SET version=$2,audit=$3 WHERE session_id=$1 AND version=$4
-            RETURNING session_id,version)
-            INSERT INTO atlas_events SELECT session_id,version,$5 FROM changed",
-                &[
-                    &self.room,
-                    &(state.version as i64),
-                    &audit(state),
-                    &(previous as i64),
-                    &batch,
-                ],
+            .query_one(
+                "SELECT config,version,access_state FROM atlas_rooms WHERE session_id=$1",
+                &[&self.room],
             )
             .await
             .map_err(error)?;
+        if row.get::<_, String>(0) != serde_json::to_string(&config).unwrap() {
+            return Err(format!("configuration mismatch for {}", self.room));
+        }
+        let head = row.get::<_, i64>(1) as u64;
+        let checkpoints = self
+            .db
+            .query(
+                "SELECT version,state,audit FROM atlas_checkpoints
+                 WHERE session_id=$1 AND version<=$2 ORDER BY version DESC",
+                &[&self.room, &(head as i64)],
+            )
+            .await
+            .map_err(error)?;
+        let mut rejected = 0;
+        let mut base = None;
+        for checkpoint in checkpoints {
+            let version = checkpoint.get::<_, i64>(0) as u64;
+            let text: Option<String> = checkpoint.get(1);
+            let legacy = text.is_none();
+            let loaded = match text {
+                Some(text) => from_snapshot(config.clone(), &text),
+                None => match SessionState::new(config.clone()) {
+                    Ok(mut state) => self.replay_until(&mut state, version).await.map(|()| state),
+                    Err(e) => Err(e),
+                },
+            }
+            .and_then(|state| {
+                if state.version == version && audit(&state) == checkpoint.get::<_, String>(2) {
+                    Ok(state)
+                } else {
+                    Err("checkpoint audit mismatch".into())
+                }
+            });
+            match loaded {
+                Ok(mut state) => {
+                    state.checkpoint_version = version;
+                    base = Some((state, legacy));
+                    break;
+                }
+                // A migrated audit-only checkpoint is checked by replaying the
+                // journal: a mismatch means replay diverged from the recorded
+                // live state, which must stop startup as it did before.
+                Err(e) if legacy => {
+                    return Err(format!(
+                        "room {}: legacy audit at version {version}: {e}",
+                        self.room
+                    ));
+                }
+                Err(e) => {
+                    eprintln!(
+                        "room {}: checkpoint at version {version} rejected: {e}",
+                        self.room
+                    );
+                    rejected += 1;
+                }
+            }
+        }
+        let (mut state, full) = match base {
+            Some((state, legacy)) => (state, !legacy),
+            None => (SessionState::new(config)?, false),
+        };
+        self.replay_until(&mut state, head).await?;
+        let needs_checkpoint = !full
+            || rejected > 0
+            || state.version - state.checkpoint_version >= self.checkpoint_every;
+        Ok(Restored {
+            state,
+            access: row.get(2),
+            rejected,
+            needs_checkpoint,
+        })
+    }
+
+    /// Commit the pending events. Every `checkpoint_every` versions the same
+    /// statement also writes a full checkpoint and drops checkpoints older
+    /// than the previous one. Returns the checkpointed version, if any.
+    pub async fn commit(&self, state: &SessionState, previous: u64) -> Result<Option<u64>, String> {
+        let batch =
+            serde_json::to_string(&state.pending.iter().map(|v| &v.0).collect::<Vec<_>>()).unwrap();
+        let version = state.version as i64;
+        let checkpoint = state.version - state.checkpoint_version >= self.checkpoint_every;
+        let n = if checkpoint {
+            self.db
+                .query_one(
+                    "WITH changed AS (
+                        UPDATE atlas_rooms SET version=$2 WHERE session_id=$1 AND version=$3
+                        RETURNING session_id),
+                    event AS (INSERT INTO atlas_events SELECT session_id,$2,$4 FROM changed),
+                    checkpoint AS (
+                        INSERT INTO atlas_checkpoints SELECT session_id,$2,$5,$6 FROM changed
+                        ON CONFLICT (session_id,version)
+                        DO UPDATE SET state=EXCLUDED.state, audit=EXCLUDED.audit),
+                    pruned AS (
+                        DELETE FROM atlas_checkpoints c USING changed
+                        WHERE c.session_id=changed.session_id AND c.version<$7)
+                    SELECT count(*) FROM changed",
+                    &[
+                        &self.room,
+                        &version,
+                        &(previous as i64),
+                        &batch,
+                        &snapshot(state),
+                        &audit(state),
+                        &(state.checkpoint_version as i64),
+                    ],
+                )
+                .await
+                .map_err(error)?
+                .get::<_, i64>(0) as u64
+        } else {
+            self.db
+                .execute(
+                    "WITH changed AS (
+                        UPDATE atlas_rooms SET version=$2 WHERE session_id=$1 AND version=$3
+                        RETURNING session_id)
+                    INSERT INTO atlas_events SELECT session_id,$2,$4 FROM changed",
+                    &[&self.room, &version, &(previous as i64), &batch],
+                )
+                .await
+                .map_err(error)?
+        };
+        if n != 1 {
+            return Err("stale room version".into());
+        }
+        Ok(checkpoint.then_some(state.version))
+    }
+
+    /// Write a full checkpoint at the room's current, already committed version.
+    pub async fn checkpoint(&self, state: &SessionState) -> Result<(), String> {
+        let n: i64 = self
+            .db
+            .query_one(
+                "WITH room AS (
+                    SELECT session_id FROM atlas_rooms WHERE session_id=$1 AND version=$2),
+                checkpoint AS (
+                    INSERT INTO atlas_checkpoints SELECT session_id,$2,$3,$4 FROM room
+                    ON CONFLICT (session_id,version)
+                    DO UPDATE SET state=EXCLUDED.state, audit=EXCLUDED.audit),
+                pruned AS (
+                    DELETE FROM atlas_checkpoints c USING room
+                    WHERE c.session_id=room.session_id AND c.version<$5)
+                SELECT count(*) FROM room",
+                &[
+                    &self.room,
+                    &(state.version as i64),
+                    &snapshot(state),
+                    &audit(state),
+                    &(state.checkpoint_version as i64),
+                ],
+            )
+            .await
+            .map_err(error)?
+            .get(0);
         if n != 1 {
             return Err("stale room version".into());
         }
