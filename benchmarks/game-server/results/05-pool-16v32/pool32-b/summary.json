@@ -1,0 +1,164 @@
+{
+  "backend": "postgres",
+  "charts": [
+    "achieved_cmd_s.svg",
+    "committed_events_s.svg",
+    "latency_p95_ms.svg",
+    "server_cpu_percent.svg",
+    "server_peak_rss_mib.svg"
+  ],
+  "config": {
+    "drain_s": 5.0,
+    "driver_workers_max": 12,
+    "duration_s": 5.0,
+    "fast_spectators_per_room": 4,
+    "players_per_room": 2,
+    "repetitions": 1,
+    "room_rates": [
+      400,
+      1000
+    ],
+    "rooms": [
+      63
+    ],
+    "seed": 2026,
+    "server_environment": {
+      "FORMICARIUM_CONNECTIONS": "4096",
+      "FORMICARIUM_DATABASE_POOL": "32",
+      "FORMICARIUM_RATE": "100000"
+    },
+    "slow_maxseg": 536,
+    "slow_rcvbuf": 4096,
+    "slow_readers_per_room": 1,
+    "thresholds": {
+      "driver_bound_cpu_percent": 90.0,
+      "max_timeouts": 0,
+      "max_unexpected_rejection_rate": 0.01,
+      "min_achieved_ratio": 0.7,
+      "p95_budget_ms": 250.0
+    },
+    "window_per_player": 16
+  },
+  "metadata": {
+    "collected_at_utc": "2026-12-23T05:04:48Z",
+    "cpu": {
+      "logical_cpus": 24,
+      "model_name": "AMD Ryzen 9 7900 12-Core Processor",
+      "physical_cores": 12
+    },
+    "database_backend": "durable_env_configured",
+    "database_url_recorded": false,
+    "git_sha": "a6ea57f31b69cc7095f7bcf1cc90105284e29c8a",
+    "git_working_tree_dirty": false,
+    "memory": {
+      "MemAvailable_kib": 36053828,
+      "MemAvailable_mib": 35208.8,
+      "MemFree_kib": 15679880,
+      "MemFree_mib": 15312.4,
+      "MemTotal_kib": 64911960,
+      "MemTotal_mib": 63390.6,
+      "SwapFree_kib": 26111168,
+      "SwapFree_mib": 25499.2,
+      "SwapTotal_kib": 64911356,
+      "SwapTotal_mib": 63390.0
+    },
+    "os": {
+      "kernel_release": "7.3.4-1-cachyos",
+      "kernel_version": "#1 SMP PREEMPT_DYNAMIC Thu, 12 Nov 2026 08:16:20 +0000",
+      "machine": "x86_64",
+      "os_release": {
+        "id": "cachyos",
+        "pretty_name": "CachyOS"
+      },
+      "platform": "Linux-7.3.4-1-cachyos-x86_64-with-glibc2.44",
+      "system": "Linux"
+    },
+    "python_executable": "~/.local/share/mise/installs/python/3.15.3/bin/python3",
+    "python_version": "3.15.3",
+    "rustc_command": [
+      "rustc",
+      "--version"
+    ],
+    "rustc_version": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "server_binary": {
+      "display_path": "target/release/server",
+      "exists": true,
+      "mtime_utc": "2026-12-19T19:09:25Z",
+      "sha256": "e77dd95dd3b0efc93a95c282d832e3020f4feb2a0a61d718cc5affc3fe53cbea",
+      "size_bytes": 5432728
+    }
+  },
+  "schema": "formicarium-game-server-scale-v1",
+  "steps": [
+    {
+      "achieved_cmd_s": 25189.9,
+      "achieved_ratio": 0.9996,
+      "commands": 126000,
+      "commit_ms_mean": 13.378,
+      "committed_events_s": 25407.4,
+      "driver_bound": false,
+      "driver_cpu_percent_max": 29.1,
+      "driver_workers": 12,
+      "events_per_commit": 5.38,
+      "evictions_delta": 63,
+      "expected_rejection_rate": 0.0,
+      "healthy": true,
+      "latency_p50_ms": 21.039,
+      "latency_p95_ms": 40.585,
+      "latency_p99_ms": 54.033,
+      "offered_cmd_s": 25200,
+      "player_closed": 0,
+      "protocol_errors": 0,
+      "reasons": [],
+      "rejection_codes": {},
+      "repetition": 1,
+      "room_rate": 400,
+      "rooms": 63,
+      "rooms_converged": 63,
+      "server_cpu_percent": 147.478,
+      "server_peak_rss_mib": 77.547,
+      "slow_readers_closed": 63,
+      "spectator_closed": 0,
+      "spectator_gaps": 0,
+      "spectator_updates": 508248,
+      "spectators": 252,
+      "timeouts": 0,
+      "unexpected_rejection_rate": 0.0
+    },
+    {
+      "achieved_cmd_s": 62978.7,
+      "achieved_ratio": 0.9997,
+      "commands": 314963,
+      "commit_ms_mean": 14.943,
+      "committed_events_s": 63196.3,
+      "driver_bound": false,
+      "driver_cpu_percent_max": 44.3,
+      "driver_workers": 12,
+      "events_per_commit": 14.95,
+      "evictions_delta": 63,
+      "expected_rejection_rate": 0.0,
+      "healthy": true,
+      "latency_p50_ms": 25.951,
+      "latency_p95_ms": 49.748,
+      "latency_p99_ms": 60.839,
+      "offered_cmd_s": 63000,
+      "player_closed": 0,
+      "protocol_errors": 0,
+      "reasons": [],
+      "rejection_codes": {},
+      "repetition": 1,
+      "room_rate": 1000,
+      "rooms": 63,
+      "rooms_converged": 63,
+      "server_cpu_percent": 269.814,
+      "server_peak_rss_mib": 76.773,
+      "slow_readers_closed": 63,
+      "spectator_closed": 0,
+      "spectator_gaps": 0,
+      "spectator_updates": 1264136,
+      "spectators": 252,
+      "timeouts": 0,
+      "unexpected_rejection_rate": 0.0
+    }
+  ]
+}

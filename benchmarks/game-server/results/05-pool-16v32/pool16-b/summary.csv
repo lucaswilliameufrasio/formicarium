@@ -1,0 +1,3 @@
+rooms,room_rate,repetition,offered_cmd_s,achieved_cmd_s,achieved_ratio,latency_p50_ms,latency_p95_ms,latency_p99_ms,commands,expected_rejection_rate,unexpected_rejection_rate,timeouts,protocol_errors,spectators,spectator_updates,spectator_gaps,spectator_closed,slow_readers_closed,evictions_delta,rooms_converged,committed_events_s,events_per_commit,commit_ms_mean,server_cpu_percent,server_peak_rss_mib,driver_workers,driver_cpu_percent_max,driver_bound,healthy,reasons
+63,400,1,25200,25194.0,0.9998,31.003,50.36,169.151,126000,0.0,0.0,0,0,252,508264,0,0,63,63,63,25411.5,8.13,20.262,139.834,76.773,12,25.1,False,True,
+63,1000,1,63000,46133.1,0.7323,43.117,58.571,65.712,230758,0.0,0.0,0,0,252,927316,0,0,63,63,63,46350.7,15.89,21.776,199.613,76.523,12,30.0,False,True,

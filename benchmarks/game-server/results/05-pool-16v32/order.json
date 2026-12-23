@@ -1,0 +1,148 @@
+[
+ {
+  "at": "2026-12-23 02:03:29",
+  "pool": 16,
+  "rep": "a",
+  "pre": 7.0,
+  "post": 3.4,
+  "accepted": true,
+  "steps": [
+   {
+    "offered_cmd_s": 25200,
+    "achieved_cmd_s": 25194.5,
+    "achieved_ratio": 0.9998,
+    "latency_p50_ms": 27.922,
+    "latency_p95_ms": 42.109,
+    "latency_p99_ms": 48.884,
+    "commit_ms_mean": 17.933,
+    "evictions_delta": 63,
+    "driver_cpu_percent_max": 25.2,
+    "healthy": true,
+    "reasons": []
+   },
+   {
+    "offered_cmd_s": 63000,
+    "achieved_cmd_s": 35605.9,
+    "achieved_ratio": 0.5652,
+    "latency_p50_ms": 56.342,
+    "latency_p95_ms": 75.642,
+    "latency_p99_ms": 84.621,
+    "commit_ms_mean": 28.133,
+    "evictions_delta": 63,
+    "driver_cpu_percent_max": 21.8,
+    "healthy": false,
+    "reasons": [
+     "achieved_ratio_below_threshold(0.5652<0.7)"
+    ]
+   }
+  ]
+ },
+ {
+  "at": "2026-12-23 02:04:17",
+  "pool": 32,
+  "rep": "a",
+  "pre": 4.7,
+  "post": 4.1,
+  "accepted": true,
+  "steps": [
+   {
+    "offered_cmd_s": 25200,
+    "achieved_cmd_s": 25194.5,
+    "achieved_ratio": 0.9998,
+    "latency_p50_ms": 18.167,
+    "latency_p95_ms": 53.116,
+    "latency_p99_ms": 94.411,
+    "commit_ms_mean": 12.325,
+    "evictions_delta": 63,
+    "driver_cpu_percent_max": 29.5,
+    "healthy": true,
+    "reasons": []
+   },
+   {
+    "offered_cmd_s": 63000,
+    "achieved_cmd_s": 61635.3,
+    "achieved_ratio": 0.9783,
+    "latency_p50_ms": 26.617,
+    "latency_p95_ms": 50.574,
+    "latency_p99_ms": 67.116,
+    "commit_ms_mean": 15.853,
+    "evictions_delta": 63,
+    "driver_cpu_percent_max": 40.1,
+    "healthy": true,
+    "reasons": []
+   }
+  ]
+ },
+ {
+  "at": "2026-12-23 02:05:06",
+  "pool": 32,
+  "rep": "b",
+  "pre": 3.7,
+  "post": 3.8,
+  "accepted": true,
+  "steps": [
+   {
+    "offered_cmd_s": 25200,
+    "achieved_cmd_s": 25189.9,
+    "achieved_ratio": 0.9996,
+    "latency_p50_ms": 21.039,
+    "latency_p95_ms": 40.585,
+    "latency_p99_ms": 54.033,
+    "commit_ms_mean": 13.378,
+    "evictions_delta": 63,
+    "driver_cpu_percent_max": 29.1,
+    "healthy": true,
+    "reasons": []
+   },
+   {
+    "offered_cmd_s": 63000,
+    "achieved_cmd_s": 62978.7,
+    "achieved_ratio": 0.9997,
+    "latency_p50_ms": 25.951,
+    "latency_p95_ms": 49.748,
+    "latency_p99_ms": 60.839,
+    "commit_ms_mean": 14.943,
+    "evictions_delta": 63,
+    "driver_cpu_percent_max": 44.3,
+    "healthy": true,
+    "reasons": []
+   }
+  ]
+ },
+ {
+  "at": "2026-12-23 02:05:54",
+  "pool": 16,
+  "rep": "b",
+  "pre": 5.9,
+  "post": 3.2,
+  "accepted": true,
+  "steps": [
+   {
+    "offered_cmd_s": 25200,
+    "achieved_cmd_s": 25194.0,
+    "achieved_ratio": 0.9998,
+    "latency_p50_ms": 31.003,
+    "latency_p95_ms": 50.36,
+    "latency_p99_ms": 169.151,
+    "commit_ms_mean": 20.262,
+    "evictions_delta": 63,
+    "driver_cpu_percent_max": 25.1,
+    "healthy": true,
+    "reasons": []
+   },
+   {
+    "offered_cmd_s": 63000,
+    "achieved_cmd_s": 46133.1,
+    "achieved_ratio": 0.7323,
+    "latency_p50_ms": 43.117,
+    "latency_p95_ms": 58.571,
+    "latency_p99_ms": 65.712,
+    "commit_ms_mean": 21.776,
+    "evictions_delta": 63,
+    "driver_cpu_percent_max": 30.0,
+    "healthy": true,
+    "reasons": []
+   }
+  ]
+ }
+]

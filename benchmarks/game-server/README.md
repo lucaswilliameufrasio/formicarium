@@ -533,7 +533,7 @@ linearly with connections: 16 rooms are healthy from 4 connections. 63 rooms
 at 63,000 offered commands/s passed the throughput ratio with 16 connections
 only barely (0.71 of the offered load) and absorbed all of it with 32, where the
 busiest driver worker used 45 % of a core, so 63,000 is the offered load, not a
-server limit. These are single executions. Each connection is one PostgreSQL backend,
+server limit. These are single executions; 16 and 32 are compared again below. Each connection is one PostgreSQL backend,
 so the pool size has to fit the database's `max_connections` (100 by default)
 together with everything else using it.
 
@@ -563,9 +563,30 @@ Every step up to 63 rooms × 400 commands/s (25,200 offered) was healthy in
 both runs, every slow reader was evicted, and the 04 campaign and recovery
 behaved as before (healthy at 400, 440–714 commands/s at 1,000 offered, exact
 recovery at version 22). At 63,000 offered, 16 connections reached 30,258–
-44,646 commands/s across three executions; that step needs a larger pool. Low-load
+44,646 commands/s across these runs and the sweep. Low-load
 p99 outliers of 90–186 ms appeared in single steps of both runs and did
 not repeat.
+
+**16 against 32 connections (2026-12-23).** Two executions of each size with 63
+rooms at the clean revision `a6ea57f`, in the order 16, 32, 32, 16, on the same
+host (`results/05-pool-16v32/`; `order.json` has the times and host load). Each
+started after the host stayed under 10 % CPU for 30 s and was kept only if it was
+still under 10 % right after; a short burst during an execution would not be
+detected. Cells show first / second execution of that size:
+
+| Pool | Offered cmd/s | Achieved cmd/s | p50 ms | p95 ms | p99 ms | Room commit ms | Server CPU % | Healthy |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 16 | 25,200 | 25,195 / 25,194 | 27.9 / 31.0 | 42.1 / 50.4 | 48.9 / 169.2 | 17.9 / 20.3 | 140 / 140 | yes / yes |
+| 32 | 25,200 | 25,195 / 25,190 | 18.2 / 21.0 | 53.1 / 40.6 | 94.4 / 54.0 | 12.3 / 13.4 | 148 / 147 | yes / yes |
+| 16 | 63,000 | 35,606 / 46,133 | 56.3 / 43.1 | 75.6 / 58.6 | 84.6 / 65.7 | 28.1 / 21.8 | 152 / 200 | no / yes |
+| 32 | 63,000 | 61,635 / 62,979 | 26.6 / 26.0 | 50.6 / 49.7 | 67.1 / 60.8 | 15.9 / 14.9 | 257 / 270 | yes / yes |
+
+With the sweep, 32 connections absorbed 98–100 % of 63,000 offered commands/s
+in three of three quiet executions, while 16 reached 30,258–46,133 in five and
+met the 0.70 ratio in two. At 25,200 both carry the full load; 32 has a lower
+p50, and p95 does not separate them. Every slow reader was evicted in every step.
+An earlier attempt on 2026-12-21 ran while unrelated builds loaded the host and
+was discarded: both sizes fell short at 63,000 there.
 
 ## Limits
 
