@@ -23,26 +23,32 @@
   <div id="banner" class="banner-host" aria-live="polite"></div>
 
   <main class="layout">
-    <section class="map-card" aria-labelledby="mapTitle">
-      <div class="card-head">
-        <div><h2 id="mapTitle">Províncias de Aurélia</h2><p>Mapa superior · fronteiras explícitas · estado autoritativo</p></div>
-        <span class="tick-chip" id="version-chip">versão —</span>
-      </div>
-      <div class="map-box">
-        <div id="map-host" class="map-host" aria-label="Mapa de províncias"></div>
-        <div class="map-overlay" aria-label="Legenda">
-          <span><i class="legend-swatch north"></i>Norte</span>
-          <span><i class="legend-swatch south"></i>Sul</span>
-          <span><i class="legend-swatch east"></i>Leste</span>
-          <span><i class="legend-swatch fourth"></i>Oeste</span>
-          <span><i class="legend-swatch legal"></i>Vizinho legal</span>
+    <div class="main-col">
+      <section class="map-card" aria-labelledby="mapTitle">
+        <div class="card-head">
+          <div><h2 id="mapTitle">Províncias de Aurélia</h2><p>Mapa superior · fronteiras explícitas · estado autoritativo</p></div>
+          <span class="tick-chip" id="version-chip">versão —</span>
         </div>
-      </div>
-      <div class="map-foot">
-        <span id="map-foot">Aguardando o snapshot do servidor…</span>
-        <span id="event-note" class="event-note" role="status"></span>
-      </div>
-    </section>
+        <div class="map-box">
+          <div id="map-host" class="map-host" aria-label="Mapa de províncias"></div>
+          <div class="map-overlay" aria-label="Legenda">
+            <span><i class="legend-swatch north"></i>Norte</span>
+            <span><i class="legend-swatch south"></i>Sul</span>
+            <span><i class="legend-swatch east"></i>Leste</span>
+            <span><i class="legend-swatch fourth"></i>Oeste</span>
+            <span><i class="legend-swatch legal"></i>Vizinho legal</span>
+          </div>
+        </div>
+        <div class="map-foot">
+          <span id="map-foot">Aguardando o snapshot do servidor…</span>
+          <span id="event-note" class="event-note" role="status"></span>
+        </div>
+      </section>
+      <section class="ledger-card" aria-labelledby="ledgerTitle">
+        <div class="ledger-head"><h3 id="ledgerTitle">Livro do reino</h3><small id="ledger-role">—</small></div>
+        <div class="ledger" id="ledger"></div>
+      </section>
+    </div>
 
     <aside class="side">
       <section class="inspector" aria-labelledby="inspectorTitle">
@@ -52,10 +58,6 @@
       <section class="economy-card" aria-labelledby="economyTitle">
         <div class="ledger-head"><h3 id="economyTitle">Economia do reino</h3><small>privado · autoritativo</small></div>
         <div class="economy-body" id="economy-body"></div>
-      </section>
-      <section class="ledger-card" aria-labelledby="ledgerTitle">
-        <div class="ledger-head"><h3 id="ledgerTitle">Livro do reino</h3><small id="ledger-role">—</small></div>
-        <div class="ledger" id="ledger"></div>
       </section>
       <section class="transfers-card" aria-labelledby="transfersTitle">
         <div class="ledger-head"><h3 id="transfersTitle">Transferências</h3><small>propostas públicas</small></div>

@@ -65,7 +65,7 @@ button{cursor:pointer}
 .map-foot{display:flex;align-items:center;justify-content:space-between;gap:8px 14px;flex-wrap:wrap;padding:9px 14px;border-top:1px solid var(--line);color:var(--sub);font-size:12px}
 .map-foot b{color:var(--text);font-weight:600}
 .event-note{color:var(--accent);font-size:11px;text-align:right}
-.side{display:flex;flex-direction:column;gap:12px;min-width:0}
+.main-col,.side{display:flex;flex-direction:column;gap:12px;min-width:0}
 .inspector-body{padding:14px}
 .region-title{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:12px}
 .region-title h3{margin:0;font-family:var(--font-name);font-size:25px;line-height:1.05;font-weight:600;letter-spacing:-.015em}
@@ -98,16 +98,16 @@ button{cursor:pointer}
 .ledger-head{padding:10px 14px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:10px}
 .ledger-head h3{margin:0;font-family:var(--font-name);font-size:16px;font-weight:600}
 .ledger-head small{color:var(--sub);font-size:11px}
-.ledger{padding:4px 14px 8px}
-.ledger-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px solid color-mix(in srgb,var(--line) 70%,transparent);font-size:12px}
+.ledger{padding:4px 14px 8px;columns:2;column-gap:28px}
+.ledger-row{break-inside:avoid;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px solid color-mix(in srgb,var(--line) 70%,transparent);font-size:12px}
 .ledger-row:last-child{border-bottom:0}
 .ledger-row span{color:var(--sub)}
 .ledger-row b{font-family:var(--font-mono);font-weight:500;font-size:12px}
 .references{margin-top:14px;padding:10px 13px;border:1px dashed var(--lineStrong);border-radius:var(--radius);color:var(--sub);font-size:11px;line-height:1.5}
 .references b{color:var(--text);font-weight:600}
 .references a{color:var(--accent);text-decoration:underline;text-underline-offset:2px}
-@media(max-width:1000px){.layout{grid-template-columns:1fr}.side{display:grid;grid-template-columns:1fr 1fr;align-items:start}.ledger-card{grid-column:1/-1}.map-host svg.map{min-height:430px;max-height:none}}
-@media(max-width:660px){.wrap{width:94%;padding-top:10px}.topbar{padding:10px}.resources{gap:4px 14px}.side{display:flex}.map-box{padding:5px}.map-overlay{left:10px;bottom:10px;gap:8px;font-size:10px}.map-host svg.map{min-height:300px}.region text{font-size:30px;stroke-width:6px}.region text.sub{display:none}.primary{min-height:44px}.card-head{padding:9px 11px}.inspector-body{padding:11px}.region-title h3{font-size:22px}.brand strong{font-size:19px}.map-foot{padding:8px 11px}.event-note{text-align:left}}
+@media(max-width:1000px){.layout{grid-template-columns:repeat(2,minmax(0,1fr))}.main-col,.side{display:contents}.map-card,.ledger-card,.transfers-card{grid-column:1/-1}.ledger-card{order:1}.transfers-card{order:2}.map-host svg.map{min-height:430px;max-height:none}}
+@media(max-width:660px){.wrap{width:94%;padding-top:10px}.topbar{padding:10px}.resources{gap:4px 14px}.layout{grid-template-columns:minmax(0,1fr)}.ledger{columns:1}.map-box{padding:5px}.map-overlay{left:10px;bottom:10px;gap:8px;font-size:10px}.map-host svg.map{min-height:300px}.region text{font-size:30px;stroke-width:6px}.region text.sub{display:none}.primary{min-height:44px}.card-head{padding:9px 11px}.inspector-body{padding:11px}.region-title h3{font-size:22px}.brand strong{font-size:19px}.map-foot{padding:8px 11px}.event-note{text-align:left}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 
 [hidden]{display:none!important}
@@ -160,6 +160,5 @@ select option{background:var(--panel);color:var(--text)}
 .secret-box small{color:var(--sub);font-size:10px;text-transform:uppercase;letter-spacing:var(--label-spacing);font-weight:600}
 .secret-box code{font-family:var(--font-mono);font-size:11px;color:var(--accent2);overflow-wrap:anywhere;word-break:break-all}
 .demo-links{display:flex;flex-wrap:wrap;gap:8px}
-@media(max-width:1000px){.side{grid-template-columns:1fr 1fr}.ledger-card,.transfers-card{grid-column:1/-1}}
 @media(max-width:860px){.lobby-grid{grid-template-columns:1fr}}
 @media(max-width:660px){.transfer-fields{grid-template-columns:1fr}.field-row{flex-direction:column}.field-row .primary.compact,.primary.compact{width:100%}.room-demo-links .chip-button,.demo-links .chip-button{flex:1 1 auto}.lobby-card-body{padding:10px 11px}.lobby-link{min-height:38px}}

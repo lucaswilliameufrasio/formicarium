@@ -67,6 +67,10 @@ def demo_journey(browser, url):
         expect(page.locator(".region")).to_have_count(16)
         selected(page, 4)
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    # On a phone every panel is as wide as the map.
+    widths = b.evaluate("[...document.querySelectorAll('.map-card,.side>section,.ledger-card')]"
+                        ".map(e => Math.round(e.getBoundingClientRect().width))")
+    assert len(widths) == 5 and len(set(widths)) == 1, widths
     expect(observer.locator('[data-action="expand"]')).to_have_count(0)
     b.locator('[data-action="expand"]').click()
     expect(b.locator(".region.pending")).to_have_count(1)
