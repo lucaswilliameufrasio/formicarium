@@ -1,6 +1,56 @@
 # Formicarium
 
-A Rust experiment in persistent civilization simulation. How quickly can players observe the consequences of a change in PostgreSQL when thousands of other regions are busy?
+Formicarium is a strategy game played in the browser, where several people share
+one living map: they claim provinces, grow a small economy and trade with each
+other. It is also an open lab that measures how fast every player sees a change
+once the database has saved it.
+
+![Atlas view of player 1: a map of 16 provinces, blue ones held by Norte and red ones by Sul, next to an inspector with the selected province and the kingdom's economy](docs/media/atlas-desktop.png)
+
+<img src="docs/media/atlas-mobile.png" width="300" alt="The same match on a phone-sized screen, seen by player 2, with their three red provinces on the map">
+
+Both pictures are the running app with two demo players in the same match. The
+interface is in Portuguese.
+
+## What it is for
+
+- **Play a small match** with a friend, or watch as a spectator. Bots can join
+  and keep acting when nobody is connected.
+- **Study a multiplayer server** that decides conflicts itself, keeps each
+  player's stock private and survives a crash.
+- **Compare ways of delivering live data** from PostgreSQL (polling,
+  LISTEN/NOTIFY, [Kyber](https://github.com/reylosql/kyber) live queries) with
+  workloads you can repeat on your own machine.
+
+## What it solves
+
+In a shared world, two players may want the same province at the same moment, a
+connection may drop, and the server may be killed halfway through a write.
+Formicarium handles each case explicitly:
+
+- One authority per room puts commands in order, so exactly one of two competing
+  claims wins and the other player is told why theirs was refused.
+- With PostgreSQL enabled, a change is shown to players only after it is saved.
+  In the tests, a server killed with SIGKILL came back with the same map, stocks
+  and proposals.
+- A player who reconnects gets the current state, and one slow connection does
+  not hold back the others.
+
+Load results, on one desktop machine with server, database and clients
+together: with PostgreSQL and the default 16 database connections, 63 rooms
+handled 25,200 commands per second in total. In memory, 63 rooms handled 63,000.
+[Method, raw data and limits](benchmarks/game-server/README.md).
+
+**Status:** an experiment that runs locally. There is no public server, and it
+has not been tested over the internet or behind TLS.
+
+## Why the name
+
+A formicarium is an enclosure for keeping and watching an ant colony. The
+project is a world to watch in the same way: many small agents keep living on
+their own while you observe what changes.
+
+## How the repository is organized
 
 The [simulation](crates/simulation/README.md) runs headlessly, independently of the database probe. The [Atlas view](docs/visual-directions.md) is now playable through the [Bevy/WASM browser client](crates/client/README.md), with bots and multi-user session tests in the server and client crates. This repository is independent of [Kyber](https://github.com/reylosql/kyber). For five smaller TypeScript examples see [Kyber Toys](https://github.com/lucaswilliameufrasio/kyber-toys).
 
@@ -19,11 +69,8 @@ hotspot, complex aggregate, slow-reader and reconnect scenarios. The [saturation
 publishes the reproducible campaign runner, raw runs, charts, first unhealthy steps and
 limitations for the five strategies. The [game-server load campaign](benchmarks/game-server/README.md)
 drives the real room-scoped WebSocket server with a seeded mixed workload, slow spectator,
-bounded saturation thresholds, resource/latency metrics and durable kill/restart recovery.
-On one host, an in-memory room stayed healthy up to the highest tested 2,000 commands/s
-(p95 under 1 ms). A PostgreSQL-backed room levels off at roughly 390–534 commands/s
-because every accepted command is committed before the next, and a SIGKILL restart
-restored identical state.
+saturation thresholds, resource/latency metrics and durable kill/restart recovery.
+It also drives up to 63 rooms in one process, with slow readers that are really evicted.
 
 ## Run the authoritative session server
 
@@ -64,8 +111,6 @@ Open <http://127.0.0.1:8081/?role=player&id=1>,
 inspects regions, submits expansion claims, displays server rejections, dims stale state
 and reconnects after a dropped socket. See the [client README](crates/client/README.md)
 for build prerequisites, architecture boundary, observed verification output and limits.
-
-![Formicarium Atlas client](docs/media/atlas-desktop.png)
 
 The standalone settlement economy is tested with:
 

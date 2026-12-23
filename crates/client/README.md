@@ -8,6 +8,9 @@ rejected commands and recovers after a dropped socket.
 
 ![Formicarium Atlas desktop client](../../docs/media/atlas-desktop.png)
 
+Retake the screenshots after changing the interface (client and release server
+built, from the repository root): `uv run crates/client/tests/screenshots.py`.
+
 ## Build and run
 
 Prerequisites: Rust 1.100.1 via `mise`, the `wasm32-unknown-unknown` target, and the
